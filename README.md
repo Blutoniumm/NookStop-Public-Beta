@@ -30,6 +30,39 @@ Templates are stored in `sdmc:/switch/nookstop/dump_template/`. Completed dumps 
 
 The template is made from your own save and contains your player data. **Do not share the `dump_template` folder.** Create a fresh template if your own save changes. The live dumper requires the console's `dmnt:cht` cheat-service module and supports the Animal Crossing 3.0.x game layout.
 
+## 🐾 Adding your own villagers and icons
+
+NookStop doesn't include villager files or pictures. Add your own to these folders on your SD card, creating any that don't exist.
+
+```text
+sdmc:/switch/nookstop/
+├── Villagers/
+│   ├── Cyrano.nhv2
+│   └── Cyrano.nhvh2
+└── icons/
+    ├── villagers/
+    │   └── ant00.png
+    └── 1234.png
+```
+
+### Villagers and houses
+
+To replace or add a villager, you need **both** files in `Villagers/`:
+
+- **Villager:** `.nhv2` or `.nhv`
+- **House:** `.nhvh2` or `.nhvh`
+
+Name them after the villager, for example `Cyrano.nhv2` and `Cyrano.nhvh2`.
+
+### Villager icons
+
+Put PNG files in `icons/villagers/`, named with the villager's **internal ID**, not their display name. For example, Cyrano is `ant00.png` and Antonio is `ant01.png`.
+
+The full list of IDs is in [`source/villagers.txt`](source/villagers.txt).
+
+### Item icons
+
+Put PNG files directly in `icons/`, named with the item's ID number (`1234.png`) or its exact item name.
 ## Installation
 
 1. Download `NookStop.nro` from the [GitHub Releases page](https://github.com/Blutoniumm/NookStop-Public-Beta/releases).

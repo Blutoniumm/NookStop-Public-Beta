@@ -472,7 +472,7 @@ void sfx_mix(int16_t *out, int frames)
 // The app version. The Makefile reads it from this line and passes it to the compiler, so change it only here.
 // It shows in the footer, the About screen and the console. NOOKSTOP_BUILT is the date this file was compiled.
 #ifndef NOOKSTOP_VERSION
-#define NOOKSTOP_VERSION "1.04"
+#define NOOKSTOP_VERSION "1.05"
 #endif
 #define NOOKSTOP_BUILT   __DATE__
 #define UI_NAME    "NookStop"
@@ -23322,11 +23322,10 @@ static const int      TILE_ICON[10] = { UI_ICON_CURRENCY, UI_ICON_INVENTORY, UI_
 #define WHATS_NEW_DIR  "sdmc:/switch/nookstop"
 #define WHATS_NEW_FILE "sdmc:/switch/nookstop/last_version.txt"
 static const char *WHATS_NEW_TEXT =
-    "Clock, high contrast and sound settings are in Settings.\n"
-    "The header shows when your save was last written.\n"
-    "Save problems are explained in plain words on About.\n"
-    "A soft chime when a save is done.\n"
-    "Turnips now have a weekly spike chart and prices on one screen.";
+    "Swipe to scroll through lists.\n"
+    "Scrollbars show when there is more to see.\n"
+    "Check for updates now shows full release notes.\n"
+    "Download and install new versions from Settings.";
 
 static void showWhatsNew(void)
 {

@@ -83,7 +83,7 @@ The v1.05 release should be marked as hardware-tested only after this version ha
 
 ## Licence and acknowledgements
 
-NookStop-authored components are licensed under **GPL-3.0-or-later**. The full licence is included in [`COPYING`](COPYING).
+NookStop-authored components are licensed under **GPL-3.0-or-later**.
 
 Third-party components, embedded fonts and their required notices are documented in [`CREDITS.txt`](CREDITS.txt), [`FONT_LICENSES.txt`](FONT_LICENSES.txt) and the relevant source files.
 

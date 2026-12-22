@@ -1,0 +1,77 @@
+NookStop — Credits and Third-Party Notices
+==========================================
+
+NookStop
+-------
+NookStop application code and project-specific implementations are authored
+by Blutoniumm. NookStop-authored components are licensed under the GNU General
+Public License, version 3 or (at your option) any later version. The complete
+licence text is provided in the top-level COPYING file.
+
+Third-party components included or linked by NookStop
+-----------------------------------------------------
+
+stb_image
+  File: source/stb_image.h
+  Version: 2.30
+  Purpose: image decoding.
+  The stb_image header is included in the source tree. It is released into
+  the public domain by its authors. Its original header, contributor list and
+  licence statement are retained in the file.
+
+libcurl
+  File: source/CURL_LICENSE.txt
+  Purpose: HTTPS/network transfers.
+  NookStop links against the external libcurl library. The applicable
+  copyright and permission notice is retained in source/CURL_LICENSE.txt.
+
+Embedded fonts
+--------------
+The following font files are embedded in source/assets.h:
+
+  - Lilita One — standard UI text.
+  - Titan One — display headings.
+
+Both fonts are licensed under the SIL Open Font License, Version 1.1.
+Their copyright notices, Reserved Font Names and the complete licence text
+are provided in FONT_LICENSES.txt.
+
+Build and platform libraries
+----------------------------
+NookStop is built for Nintendo Switch using the devkitPro/devkitA64 toolchain
+and libnx. The Makefile also links against SDL2, SDL2_ttf, FreeType, HarfBuzz,
+libpng, bzip2 and zlib. These are external toolchain, platform or library
+dependencies; their implementation source code is not included in NookStop's
+source tree. They remain subject to their respective licences and
+distribution terms.
+
+RESEARCH AND REFERENCE MATERIAL
+
+The following projects were consulted during NookStop's
+independent research and development:
+
+- Luna — Ixaruz
+  https://github.com/Ixaruz/Luna
+  https://github.com/Ixaruz/Luna-App
+
+- NHSE (New Horizons Save Editor) — kwsch
+  https://github.com/kwsch/NHSE
+
+- ACNH Save Editor — cbreezy210
+  https://github.com/cbreezy210/ACNH-Save-Editor
+
+These projects provided useful research and reference material
+for understanding Animal Crossing: New Horizons save data,
+island structures, editing behaviour and related functionality.
+
+They are acknowledged for research purposes only. NookStop
+does not claim ownership of these projects, and this
+acknowledgement does not imply that their source code has
+been incorporated into NookStop.
+
+General notice
+--------------
+This file lists third-party components that are actually included in the
+NookStop source tree, embedded as assets, or linked as build/runtime
+dependencies. It does not list projects or people consulted only for
+background research, format references or technical cross-checking.

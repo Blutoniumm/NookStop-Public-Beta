@@ -11,7 +11,7 @@
 #ifdef __SWITCH__
 #include <switch.h>
 #else
-#include <openssl/sha.h>   // host tests only
+#include <openssl/evp.h>   // host tests only
 #endif
 
 // Host tests replace this to simulate a failing SD card.
@@ -75,7 +75,8 @@ bool parseReleases(const std::string &json, const char *owner, const char *repo,
     for (const Value &a : assets->elements) {
         if (a.stringMember("name") != ASSET_NAME || a.stringMember("state") != "uploaded") continue;
         const Value *size = a.member("size");
-        if (!size || size->kind != Value::Number || size->number < MIN_SIZE || size->number > MAX_SIZE) {
+        if (!size || size->kind != Value::Number || size->number < MIN_SIZE || size->number > MAX_SIZE ||
+            size->number != (double)(uint64_t)size->number) {
             out.problem = "The release file has an unexpected size."; return true;
         }
         const std::string digest = a.stringMember("digest");
@@ -108,7 +109,10 @@ static bool sha256File(const std::string &path, std::string &hex, uint64_t &size
 #ifdef __SWITCH__
     Sha256Context c; sha256ContextCreate(&c);
 #else
-    SHA256_CTX c; SHA256_Init(&c);
+    EVP_MD_CTX *c = EVP_MD_CTX_new();
+    if (!c || EVP_DigestInit_ex(c,EVP_sha256(),nullptr)!=1) {
+        EVP_MD_CTX_free(c); fclose(f); return false;
+    }
 #endif
     size_t n; size = 0;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
@@ -116,15 +120,19 @@ static bool sha256File(const std::string &path, std::string &hex, uint64_t &size
 #ifdef __SWITCH__
         sha256ContextUpdate(&c, buf, n);
 #else
-        SHA256_Update(&c, buf, n);
+        if (EVP_DigestUpdate(c,buf,n)!=1) { EVP_MD_CTX_free(c); fclose(f); return false; }
 #endif
     }
-    const bool ok = !ferror(f);
-    fclose(f);
+    const bool readOk = !ferror(f);
+    const bool closeOk = fclose(f) == 0;
+    const bool ok = readOk && closeOk;
 #ifdef __SWITCH__
     sha256ContextGetHash(&c, hash);
 #else
-    SHA256_Final(hash, &c);
+    unsigned bytes=0;
+    const bool complete = EVP_DigestFinal_ex(c,hash,&bytes)==1 && bytes==sizeof(hash);
+    EVP_MD_CTX_free(c);
+    if (!complete) return false;
 #endif
     hex.clear();
     for (unsigned char b : hash) { char two[3]; snprintf(two, sizeof(two), "%02x", b); hex += two; }
@@ -149,7 +157,8 @@ static bool nroMatches(const std::string &path, const std::string &tag)
               readAt(f, 0x18, &nroSize, 4) && nroSize >= 0x80 && nroSize < MAX_SIZE &&
               readAt(f, nroSize, asset, 4) && !memcmp(asset, "ASET", 4) &&
               readAt(f, (uint64_t)nroSize + 0x18, &nacpOffset, 8) && readAt(f, (uint64_t)nroSize + 0x20, &nacpSize, 8) &&
-              nacpSize == 0x4000 && nacpOffset < MAX_SIZE &&
+              nacpSize == 0x4000 && nacpOffset >= 0x38 && nacpOffset < MAX_SIZE &&
+              fseek(f,0,SEEK_END)==0 && ftell(f)>=(long)(nroSize+nacpOffset+nacpSize) &&
               readAt(f, nroSize + nacpOffset, name, sizeof(name) - 1) &&
               readAt(f, nroSize + nacpOffset + 0x3060, version, 16);
     fclose(f);
@@ -173,8 +182,9 @@ struct Transfer { FILE *file; uint64_t done, total; ProgressFn fn; void *user; b
 static size_t writeData(char *p, size_t size, size_t n, void *user)
 {
     Transfer *t = (Transfer *)user;
+    if (n && size > (size_t)-1 / n) { t->tooBig = true; return 0; }
     const size_t bytes = size * n;
-    if (bytes > t->total - t->done) { t->tooBig = true; return 0; }
+    if (t->done > t->total || (uint64_t)bytes > t->total - t->done) { t->tooBig = true; return 0; }
     if (fwrite(p, 1, bytes, t->file) != bytes) { t->writeFailed = true; return 0; }
     t->done += bytes;
     return bytes;
@@ -236,7 +246,8 @@ static bool fetchToFile(const Release &r, const std::string &path, ProgressFn fn
     if (t.cancelled)                      error = "Download cancelled.";
     else if (t.writeFailed || !flushed)   error = "Writing to the SD card failed. It may be full or faulty.";
     else if (t.tooBig)                    error = "The download is larger than the release says.";
-    else if (rc != CURLE_OK || status != 200) error = std::string("The download failed: ") + curl_easy_strerror(rc);
+    else if (rc != CURLE_OK) error = std::string("The download failed: ") + curl_easy_strerror(rc);
+    else if (status != 200) error = "The download server returned HTTP status " + std::to_string(status) + ".";
     else if (!trusted)                    error = "The download was redirected to an untrusted address.";
     else if (t.done != r.size)            error = "The download is incomplete.";
     else return true;
@@ -260,7 +271,8 @@ bool downloadAndVerify(const Release &r, const std::string &target, ProgressFn p
 bool install(const Release &r, const std::string &target, std::string &error)
 {
     const std::string staging = target + ".new", backup = target + ".bak";
-    if (!targetOk(target) || !verifyFile(staging, r, error)) {
+    if (!targetOk(target)) { error = "The installed app could not be found."; return false; }
+    if (!verifyFile(staging, r, error)) {
         if (error.empty()) error = "NookStop could not find its own file on the SD card.";
         remove(staging.c_str()); return false;
     }

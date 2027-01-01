@@ -1,4 +1,4 @@
-NookStop Public Beta 1.05 — Credits and Third-Party Notices
+NookStop Public Beta 1.06 — Credits and Third-Party Notices
 ==========================================
 
 NookStop
@@ -36,6 +36,27 @@ Both fonts are licensed under the SIL Open Font License, Version 1.1.
 Their copyright notices, Reserved Font Names and the complete licence text
 are provided in FONT_LICENSES.txt.
 
+FreeType
+  Purpose: font rendering.
+  Portions of this software are copyright © The FreeType Project
+  (https://freetype.org). All rights reserved.
+
+Generated game-reference data
+-----------------------------
+
+source/catalogue_ac_data.h
+  Contains a compact mapping of clothing-group IDs to item IDs and their
+  variant order. The table was independently generated from supplied
+  ItemParam.bcsv.csv and ItemClothGroup.bcsv.csv data exports. The source CSV
+  exports are not included in this ZIP, so their original file fingerprints
+  and a byte-for-byte regeneration check cannot be performed from this
+  distribution alone. The header records the fields and ordering rules used.
+  This is game-reference data, not copied catalogue.ac implementation code.
+
+source/items.txt, source/villagers.txt and source/embedded_data.h
+  Contain the item-name and villager-name/internal-ID reference data used by
+  NookStop. These are game-reference data, not third-party application code.
+
 Build and platform libraries
 ----------------------------
 NookStop is built for Nintendo Switch using the devkitPro/devkitA64 toolchain
@@ -71,7 +92,10 @@ been incorporated into NookStop.
 
 General notice
 --------------
-This file lists third-party components that are actually included in the
-NookStop source tree, embedded as assets, or linked as build/runtime
-dependencies. It does not list projects or people consulted only for
-background research, format references or technical cross-checking.
+This file lists the third-party components included in the NookStop source
+tree, embedded as assets or linked as dependencies, and acknowledges the
+research references above.
+
+AI assistance
+-------------
+NookStop 1.06 was developed with help from Claude (made by Anthropic) and ChatGPT (made by OpenAI). The code was reviewed and tested by the author.

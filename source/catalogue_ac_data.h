@@ -7,7 +7,7 @@
 // original ItemParam BCSV row order.
 // Group 0 is the no-group sentinel. Groups whose items are all ItemFrom=NotAvailable
 // are excluded because they are not obtainable catalogue entries.
-// Generated 2026-12-21. See CREDITS.txt for input fingerprints and validation.
+// Generated 2026-12-21. See CREDITS.txt for generation provenance and limitations.
 #pragma once
 static const char NOOKSTOP_CATALOGUE_AC_DATA[] = R"CATAC(
 # Clothing item IDs by colour (hex), used by the catalogue-list importer.

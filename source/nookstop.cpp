@@ -26,6 +26,7 @@
 #include <utility>
 #include "catalogue_receive.h"
 #include "nookstop_updater.h"
+#include "nookstop_extras.h"
 #include "nookstop_catalogue_import.h"
 
 
@@ -472,7 +473,7 @@ void sfx_mix(int16_t *out, int frames)
 // The app version. The Makefile reads it from this line and passes it to the compiler, so change it only here.
 // It shows in the footer, the About screen and the console. NOOKSTOP_BUILT is the date this file was compiled.
 #ifndef NOOKSTOP_VERSION
-#define NOOKSTOP_VERSION "1.05"
+#define NOOKSTOP_VERSION "1.06"
 #endif
 #define NOOKSTOP_BUILT   __DATE__
 #define UI_NAME    "NookStop"
@@ -533,7 +534,7 @@ extern UiPal g_pal;
 bool ui_animOn(void);
 void ui_setAnim(bool on);
 void ui_settingsLoad(void);
-void ui_settingsSave(void);
+bool ui_settingsSave(void);
 // Automatic backups (a copy of your save files before every write) and the lo-fi background music. Both are saved in
 // settings.ini. Defaults: backups ON, music ON. Turning backups off does NOT remove the read-back check or the
 // automatic rollback: those use a copy held in memory.
@@ -544,7 +545,8 @@ void ui_setMusic(bool on);
 // ---------------- themes ----------------
 // Settings > Theme. THEME_SUNNY is the original look and the default. THEME_AUTO follows the calendar.
 // A theme changes the whole app: the colour palette, the island scene and its animation.
-enum { THEME_SUNNY, THEME_WINTER, THEME_SPRING, THEME_SUMMER, THEME_AUTUMN, THEME_HALLOWEEN, THEME_COUNT, THEME_AUTO = THEME_COUNT };
+// THEME_AUTO stays 6 so settings saved by earlier versions still mean "Seasonal (auto)"; New Year is added after it.
+enum { THEME_SUNNY, THEME_WINTER, THEME_SPRING, THEME_SUMMER, THEME_AUTUMN, THEME_HALLOWEEN, THEME_AUTO, THEME_NEWYEAR, THEME_COUNT };
 int  ui_themeSetting(void);                 // what the player chose: 0..THEME_COUNT-1, or THEME_AUTO
 void ui_setThemeSetting(int setting);       // applies at once; call ui_settingsSave() to keep it
 int  ui_themeActive(void);                  // the theme in use right now (THEME_AUTO resolved by today's date)
@@ -596,6 +598,8 @@ enum { UI_ICON_CURRENCY, UI_ICON_INVENTORY, UI_ICON_VILLAGERS, UI_ICON_DIY, UI_I
        UI_ICON_CAMPSITE, UI_ICON_HOUSES,                             // Island Data feature icons
        UI_ICON_CATALOGUE, UI_ICON_WIFI, UI_ICON_LIST,                // Catalogue section and its two actions
        UI_ICON_CLOCK, UI_ICON_ANIMATION, UI_ICON_CONTRAST, UI_ICON_SOUND, UI_ICON_UPDATE,
+       UI_ICON_RACCOON_NY,                                           // the raccoon in New Year cartoon colours (jetpack flyer)
+       UI_ICON_MAP, UI_ICON_GUIDE, UI_ICON_THEME, UI_ICON_TEMPLATE, UI_ICON_STAR, UI_ICON_RESTORE,
        UI_ICON_COUNT };
 void ui_iconDraw(int icon, int x, int y, int size, uint32_t tint);
 
@@ -761,6 +765,9 @@ bool ui_icon(uint32_t id, const char *name, int x, int y, int size);
 int  ui_imageCreate(const uint32_t *rgba, int w, int h);
 bool ui_imageUpdate(int image, const uint32_t *rgba, int w, int h);
 void ui_imageDraw(int image, int x, int y, int w, int h);          // nearest-neighbour scaling
+// Flat or shaded triangles (the 3D map), clipped to the given rectangle. xy and rgba (0xRRGGBBAA) are read every
+// `stride` bytes; `count` is the number of vertices, three per triangle.
+void ui_triangles(const float *xy, const uint32_t *rgba, int stride, int count, int cx, int cy, int cw, int ch);
 
 void *ui_photoCreate(const uint8_t *jpg, size_t len);
 void  ui_photoDraw(void *photo, int x, int y, int size);
@@ -791,6 +798,7 @@ bool be_icon(uint32_t id, const char *name, int x, int y, int size);
 // Returns a handle (0 or more), or -1 when the sprite could not be made. `smooth` = linear filtering
 // when the sprite is drawn larger or smaller than it was made.
 int  be_spriteCreate(const uint32_t *rgba, int w, int h, bool smooth);
+void be_triangles(const float *xy, const uint32_t *rgba, int stride, int count, int cx, int cy, int cw, int ch);
 // Draws the sprite into x,y,w,h. `tint` multiplies the colour (RGB) and the opacity (A).
 int  be_spriteUpdate(int sprite, const uint32_t *rgba, int w, int h);   // replaces the pixels of a sprite made with the same size
 void be_spriteDraw(int sprite, int x, int y, int w, int h, uint32_t tint, int blend, int flip);
@@ -859,7 +867,15 @@ static const UiPal THEME_PAL[THEME_COUNT] = {
     // Halloween Night: deep violet glass, pumpkin orange, slime green
     { 0x160B2EFFu, 0x34195ED8u, 0x4D2A82C4u, 0xE6C4FF66u, 0xFFF4E6FFu, 0xDCCCF0FFu, 0xFFA94DFFu, 0xD9620FE6u, 0xB6F25EFFu, 0xFF6F8FFFu,
       0x3E2070FFu, 0x080414FFu, 0xE6C4FFFFu, 0xB68CF0FFu, 0xFFD3A0FFu, 0x080414FFu, 0x1A0C36FFu, 0xFF8A1FFFu, 0xFFF1E0FFu,
-      0xE4CCF0FFu, 0x1E0F40FFu, 0x3A2058FFu, 0x8A70A8FFu, 0x6A4A9AFFu, 0x2A1648FFu, 0xD9620FFFu, 0xFF8A1FFFu, 0xB58CFFFFu, 0x7A3FB5FFu, 0xFFB86AFFu, 0xF0E4FAFFu }
+      0xE4CCF0FFu, 0x1E0F40FFu, 0x3A2058FFu, 0x8A70A8FFu, 0x6A4A9AFFu, 0x2A1648FFu, 0xD9620FFFu, 0xFF8A1FFFu, 0xB58CFFFFu, 0x7A3FB5FFu, 0xFFB86AFFu, 0xF0E4FAFFu },
+    // Seasonal (auto) has no look of its own: it resolves to a real theme. This row keeps the table aligned.
+    { 0x1B4F4CFFu, 0x236A62D2u, 0x2F8576C0u, 0xCDEFD660u, 0xFFF6E4FFu, 0xD8F0E0FFu, 0xA8F0C4FFu, 0x3FAE6AE0u, 0xFFD56CFFu, 0xFF8090FFu,
+      0x1F6F66FFu, 0x0A2E2CFFu, 0xCDEFD6FFu, 0x8FE3B8FFu, 0xBFF5D4FFu, 0x0E3A38FFu, 0x17433FFFu, 0x2B7A6FFFu, 0xFFFBEAFFu,
+      0xBFE3C8FFu, 0x154A45FFu, 0x2F5A4EFFu, 0x5E8A78FFu, 0x477B59FFu, 0x264A35FFu, 0x3C9A78FFu, 0x3C9E5EFFu, 0x2FA4C8FFu, 0x8E9B4EFFu, 0x7FD6A0FFu, 0xE4F4DCFFu },
+    // New Year Fireworks: midnight navy glass, gold accents, fireworks colours
+    { 0x0C0A26FFu, 0x1C1A4AD2u, 0x2E2A6CC0u, 0xFFD56C66u, 0xFFF8E6FFu, 0xD8D2F0FFu, 0xFFD56CFFu, 0xE8A93EFFu, 0xFF8A5CFFu, 0xFF6F8FFFu,
+      0x2A2870D9u, 0x06051AFFu, 0xFFE7A0FFu, 0xFFD56CFFu, 0x1C1A4AFFu, 0x0A0820FFu, 0x3A2A10FFu, 0xFFE7A0A0u, 0xFFF8E6FFu,
+      0xF0D9A0FFu, 0x14123AFFu, 0x0A0820FFu, 0x4A4A86FFu, 0x3C2E10FFu, 0x06051AFFu, 0x2A2870FFu, 0xC98A10FFu, 0x2A2870FFu, 0xB8962AFFu, 0x8A6E2AFFu, 0xF6E2A8FFu }
 };
 // Home-screen tiles: each tile's own colour is pulled toward two theme colours (mix 0 = the original colours).
 struct ThemeMisc { const char *name, *blurb; uint32_t tintA, tintB; int tileMix; };
@@ -869,7 +885,9 @@ static const ThemeMisc THEME_MISC[THEME_COUNT] = {
     { "Spring Blossom",   "Cherry blossoms, butterflies and Bunny Day eggs", 0xE0709AFFu, 0x4FB46EFFu, 50 },
     { "Summer Fireworks", "A dusk beach party under the fireworks",        0xE8563FFFu, 0x2FA4C8FFu, 50 },
     { "Autumn Harvest",   "Falling leaves, pumpkins and a golden sun",     0xD9742AFFu, 0xC8A02EFFu, 55 },
-    { "Halloween Night",  "A full moon, ghosts, bats and jack-o'-lanterns", 0xFF8A1FFFu, 0x8A5CF0FFu, 55 }
+    { "Halloween Night",  "A full moon, ghosts, bats and jack-o'-lanterns", 0xFF8A1FFFu, 0x8A5CF0FFu, 55 },
+    { "Seasonal (auto)", "Follows the calendar",                            0x00000000u, 0x00000000u,  0 },
+    { "New Year Fireworks", "Celebrate in the snowy town square",   0xFFD56CFFu, 0xE8563FFFu, 50 }
 };
 
 UiPal g_pal = THEME_PAL[THEME_SUNNY];
@@ -884,6 +902,7 @@ static int themeForToday(void)
     if (t > 100000 && localtime_r(&t, &tmv)) {
         const int m = tmv.tm_mon + 1, d = tmv.tm_mday;
         if (m == 10 && d >= 20) return THEME_HALLOWEEN;
+        if ((m == 12 && d == 31) || (m == 1 && d <= 7)) return THEME_NEWYEAR;
         if (m == 12 || m <= 2) return THEME_WINTER;
         if (m <= 5) return THEME_SPRING;
         if (m <= 8) return THEME_SUMMER;
@@ -911,7 +930,7 @@ static void themeApplyPalette(void)
 }
 void ui_setThemeSetting(int setting)
 {
-    if (setting < 0 || setting > THEME_AUTO) setting = THEME_SUNNY;
+    if (setting < 0 || setting > THEME_NEWYEAR) setting = THEME_SUNNY;
     g_themeSetting = setting;
     themeApplyPalette();
     scene_setTheme(ui_themeActive());
@@ -931,6 +950,7 @@ static uint32_t themeTileHue(uint32_t hue)
 
 void ui_settingsLoad(void)
 {
+    nook_extra::recoverFile(UI_SETTINGS_PATH);
     FILE *f = fopen(UI_SETTINGS_PATH, "rb");
     if (!f) return;
     char line[96];
@@ -942,24 +962,26 @@ void ui_settingsLoad(void)
         else if (sscanf(line, "clock=%d", &v) == 1) g_clock = v != 0;
         else if (sscanf(line, "contrast=%d", &v) == 1) g_contrast = v != 0;
         else if (sscanf(line, "sounds=%d", &v) == 1) g_sounds = v != 0;
-        else if (sscanf(line, "theme=%d", &v) == 1) g_themeSetting = (v >= 0 && v <= THEME_AUTO) ? v : THEME_SUNNY;
+        else if (sscanf(line, "theme=%d", &v) == 1) g_themeSetting = (v >= 0 && v <= THEME_NEWYEAR) ? v : THEME_SUNNY;
     }
     fclose(f);
     themeApplyPalette();                            // the island scene picks the theme up in scene_init()
 }
 
-void ui_settingsSave(void)
+bool ui_settingsSave(void)
 {
-    FILE *f = fopen(UI_SETTINGS_PATH, "wb");
-    if (!f) return;                                 // no SD card access: the setting just lasts for this run
-    fprintf(f, "animations=%d\n", g_anim ? 1 : 0);
-    fprintf(f, "autobackup=%d\n", g_autoBackup ? 1 : 0);
-    fprintf(f, "music=%d\n", g_music ? 1 : 0);
-    fprintf(f, "clock=%d\n", g_clock ? 1 : 0);
-    fprintf(f, "contrast=%d\n", g_contrast ? 1 : 0);
-    fprintf(f, "sounds=%d\n", g_sounds ? 1 : 0);
-    fprintf(f, "theme=%d\n", g_themeSetting);
-    fclose(f);
+    // Settings live beside the other NookStop-owned files. Use the same recoverable
+    // temp/backup replacement as favourites and loadouts, so a power cut cannot
+    // leave a truncated settings file or erase the previous preferences.
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/nookstop", 0777);
+    char data[192];
+    const int n = snprintf(data, sizeof(data),
+        "animations=%d\nautobackup=%d\nmusic=%d\nclock=%d\ncontrast=%d\nsounds=%d\ntheme=%d\n",
+        g_anim ? 1 : 0, g_autoBackup ? 1 : 0, g_music ? 1 : 0, g_clock ? 1 : 0,
+        g_contrast ? 1 : 0, g_sounds ? 1 : 0, g_themeSetting);
+    return n > 0 && (size_t)n < sizeof(data) &&
+           nook_extra::replaceFile(UI_SETTINGS_PATH, data, (size_t)n);
 }
 
 int ui_pulse(int period, int lo, int hi)
@@ -1070,15 +1092,26 @@ void ui_shadowText(int x, int y, const char *s, uint32_t rgba, int size)
 int ui_textFit(char *out, size_t cap, const char *s, int size, int maxW)
 {
     if (cap == 0) return 0;
-    snprintf(out, cap, "%s", s ? s : "");
-    if (ui_textW(out, size) <= maxW) return ui_textW(out, size);
-    size_t n = strlen(out);
-    int dots = ui_textW("..", size);
-    while (n > 0) {
-        out[--n] = 0;
-        if (ui_textW(out, size) + dots <= maxW) break;
+    if (!s) s = "";
+    size_t n = strlen(s);
+    bool clipped = n >= cap;
+    if (clipped) {
+        n = cap - 1;
+        while (n && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
     }
-    if (n + 3 <= cap) { out[n] = '.'; out[n + 1] = '.'; out[n + 2] = 0; }
+    memmove(out, s, n);
+    out[n] = 0;
+    int width = ui_textW(out, size);
+    if (!clipped && width <= maxW) return width;
+    if (maxW < ui_textW("..", size) || cap < 3) { out[0] = 0; return 0; }
+    while (n) {
+        if (n + 3 <= cap) {
+            memcpy(out+n, "..", 3);
+            if (ui_textW(out,size) <= maxW) return ui_textW(out,size);
+        }
+        do { --n; } while (n && ((unsigned char)out[n] & 0xC0) == 0x80);
+    }
+    memcpy(out,"..",3);
     return ui_textW(out, size);
 }
 
@@ -1090,15 +1123,18 @@ int ui_textBox(int x, int y, int w, const char *s, uint32_t rgba, int size, int 
     while (*p && lines < maxLines) {
         size_t n = 0, lastSp = 0;
         while (p[n] && p[n] != '\n' && n < sizeof(line) - 1) {
-            line[n] = p[n];
-            line[n + 1] = 0;
+            size_t end = n + 1;
+            while (((unsigned char)p[end] & 0xC0) == 0x80) ++end;
+            if (end >= sizeof(line)) break;
+            memcpy(line+n,p+n,end-n);
+            line[end] = 0;
             if (p[n] == ' ') lastSp = n;
-            if (ui_textW(line, size) > w) {                // too wide: break at the last space
-                if (lastSp > 0) n = lastSp;
-                else if (n > 0) n--;
+            if (ui_textW(line,size) > w) {
+                if (lastSp) n = lastSp;
+                else if (!n) n = end;
                 break;
             }
-            n++;
+            n = end;
         }
         memcpy(line, p, n);
         line[n] = 0;
@@ -1112,17 +1148,32 @@ int ui_textBox(int x, int y, int w, const char *s, uint32_t rgba, int size, int 
 }
 
 // ---------------- widgets ----------------
+static uint32_t uiMix(uint32_t a, uint32_t b, int percent)
+{
+    uint32_t rgb=255;
+    for(int sh=8;sh<=24;sh+=8)
+        rgb |= (((a>>sh & 255u)*(100-percent)+(b>>sh & 255u)*percent)/100u)<<sh;
+    return rgb;
+}
+static uint32_t uiSurface(bool selected=false)
+{
+    uint32_t base=uiMix(TH(shadow,255),TH(glass,255),ui_contrastOn()?12:42);
+    return selected ? uiMix(base, C_ACCENTD, ui_contrastOn()?14:30) : base;
+}
+
 void ui_button(int x, int y, int w, int h, const char *label, uint32_t bg, uint32_t fg, int size)
 {
     int r = h / 2 > 18 ? 18 : h / 2;
     bool primary = bg == C_ACCENTD, warn = bg == C_WARN;
-    bool solid = (bg & 255u) > 0xE8u && !primary;
-    if (!solid) ui_roundRect(x, y + 3, w, h, r, TH(shadow,0x50u));              // soft shadow under glass buttons
-    if (primary || warn) ui_halo(x, y, w, h, r, warn ? TH(warn,0x70u) : TH(accent,0x70u));
-    ui_roundRect(x, y, w, h, r, bg);
-    if (!warn) ui_roundRect(x + 4, y + 2, w - 8, h / 2 - 2, r > 4 ? r - 3 : r, 0xFFFFFF16u);   // top sheen
-    ui_roundOutline(x, y, w, h, r, primary ? TH(accent,0xC8u) : warn ? 0xFFF3C8C0u : TH(outl,0x70u), 2);
+    if (!label) label="";
+    if (bg==C_PANEL2 || bg==C_PANEL) bg=uiSurface();
+    if (primary && fg==C_TEXT) bg=uiSurface(true);
+    if (bg==TH(olive,255) && fg==0xFFFFFFFFu) bg=uiMix(bg,TH(shadow,255),53);
+    ui_roundRect(x,y+3,w,h,r,TH(shadow,0x65));
+    ui_roundRect(x,y,w,h,r,bg);
+    ui_roundOutline(x,y,w,h,r,primary ? C_ACCENT : warn ? 0xFFF3C8FFu : TH(outl,0x82),2);
     char buf[96];
+    while (size > UI_SMALL && (ui_textW(label,size)>w-16 || ui_lineH(size)>h-6)) --size;
     ui_textFit(buf, sizeof(buf), label, size, w - 16);
     ui_text(x + (w - ui_textW(buf, size)) / 2, y + (h - ui_lineH(size)) / 2, buf, fg, size);
 }
@@ -1131,11 +1182,9 @@ void ui_row(int x, int y, int w, int h, bool selected)
 {
     if (!selected) return;
     int r = h / 2 > 14 ? 14 : h / 2;
-    ui_halo(x, y, w, h, r, ((uint32_t)C_ACCENT & 0xFFFFFF00u) | (uint32_t)ui_pulse(80, 36, 80));
-    ui_roundRect(x, y, w, h, r, C_ACCENTD);
-    ui_roundRect(x + 4, y + 2, w - 8, h / 2 - 2, r > 4 ? r - 3 : r, 0xFFFFFF14u);
-    ui_roundOutline(x, y, w, h, r, ((uint32_t)C_ACCENT & 0xFFFFFF00u) | (uint32_t)ui_pulse(80, 150, 230), 2);
-    ui_roundRect(x + 6, y + h / 2 - 8, 4, 16, 2, C_ACCENT);
+    ui_roundRect(x,y,w,h,r,uiSurface(true));
+    ui_roundOutline(x,y,w,h,r,C_ACCENT,2);
+    ui_roundRect(x+5,y+h/2-8,4,16,2,C_ACCENT);
 }
 
 void ui_stat(int x, int y, int w, int h, const char *label, const char *value, uint32_t valueColor)
@@ -1143,10 +1192,11 @@ void ui_stat(int x, int y, int w, int h, const char *label, const char *value, u
     ui_roundRect(x, y, w, h, 16, TH(glass,0xB4u));
     ui_roundRect(x + 4, y + 2, w - 8, h / 2 - 4, 12, 0xFFFFFF0Cu);
     ui_roundOutline(x, y, w, h, 16, TH(lineLt,0x50u), 2);
-    ui_text(x + 16, y + 6, label, C_DIM, UI_SMALL);
+    char labelFit[96]; ui_textFit(labelFit,sizeof(labelFit),label,UI_SMALL,w-52);
+    ui_text(x+16,y+6,labelFit,C_DIM,UI_SMALL);
     char buf[48];
     ui_textFit(buf, sizeof(buf), value, UI_NORMAL, w - 32);
-    ui_text(x + 16, y + 30, buf, valueColor == C_DIM ? C_DIM : C_TEXT, UI_NORMAL);
+    ui_text(x + 16, y + h - ui_lineH(UI_NORMAL)-6, buf, valueColor == C_DIM ? C_DIM : C_TEXT, UI_NORMAL);
     if (valueColor == C_ACCENT) ui_glow(x + w - 18, y + 18, 9, TH(accent,0xC0u));      // a little "ok" light
     else if (valueColor == C_WARN) ui_glow(x + w - 18, y + 18, 9, TH(warn,0xC0u));
 }
@@ -1154,23 +1204,29 @@ void ui_stat(int x, int y, int w, int h, const char *label, const char *value, u
 // Island-phone style app button: a cream squircle with a name pill under it, leaving the sky visible around it.
 void ui_tile(int x, int y, int w, int h, int icon, const char *label, uint32_t hue, int focus)
 {
-    hue = themeTileHue(hue);
-    const int s = focus ? 150 : 138;
-    const int bx = x + (w - s) / 2, by = y + (150 - s) / 2;
-    const int bob = focus ? (ui_pulse(50, 0, 10) - 5) : 0;
-    if (focus) ui_glow(x + w / 2, y + 75, 130, (hue & 0xFFFFFF00u) | 0xA0u);
-    ui_roundRect(bx, by + 7, s, s, 46, TH(shadow,0x66u));                       // shadow
-    ui_roundRect(bx, by, s, s, 46, hue);                                   // coloured rim
-    ui_roundRect(bx + 7, by + 7, s - 14, s - 14, 40, TH(cream,0xFFu));
-    ui_roundRect(bx + 22, by + 22, s - 44, s - 44, (s - 44) / 2, (hue & 0xFFFFFF00u) | 0x40u);
-    ui_iconDraw(icon, x + (w - 90) / 2, y + 30 - bob, 90, 0xFFFFFFFFu);
-    char buf[48];
-    ui_textFit(buf, sizeof(buf), label, UI_NORMAL, w - 60);
-    const int tw = ui_textW(buf, UI_NORMAL), pw = tw + 40;
-    ui_roundRect(x + (w - pw) / 2, y + h - 34, pw, 34, 17, focus ? hue : TH(cream,0xF0u));
-    if (focus) ui_bounceText(x + (w - tw) / 2, y + h - 34 + (34 - ui_lineH(UI_NORMAL)) / 2, buf, 0xFFFFFFFFu, UI_NORMAL);
-    else       ui_text(x + (w - tw) / 2, y + h - 34 + (34 - ui_lineH(UI_NORMAL)) / 2, buf, TH(ink,0xFFu), UI_NORMAL);
-    (void)h;
+    hue=themeTileHue(hue);
+    const int lift=focus ? 3 : 0;
+    const int bx=x+26, by=y+6-lift, bw=w-52, bh=h-14;
+    const uint32_t cream=TH(cream,255), ink=TH(inkDeep,255);
+    const uint32_t card=uiMix(cream,hue,focus?44:24);
+    ui_roundRect(bx,by+6,bw,bh,36,TH(shadow,0x78));
+    ui_roundRect(bx,by,bw,bh,36,card);
+    ui_roundOutline(bx,by,bw,bh,36,focus?ink:cream,3);
+    const int cx=x+w/2;
+    ui_roundRect(cx-53,by+13,106,106,53,0xFFFFFF65u);
+    const int bob=focus && ui_animOn()?ui_pulse(72,-2,2):0;
+    ui_iconDraw(icon,cx-58,by+7-bob,116,0xFFFFFFFFu);
+    for(int sign : {-1,1}) {
+        int ax=cx+sign*62, ay=by+(sign>0?43:92);
+        ui_roundRect(ax-6,ay-2,12,4,2,0xFFFFFFD0u);
+        ui_roundRect(ax-2,ay-6,4,12,2,0xFFFFFFD0u);
+    }
+    char fit[64];
+    int tw=ui_textFit(fit,sizeof(fit),label,UI_NORMAL,bw-26);
+    ui_roundRect(bx+9,by+bh-48,bw-18,39,19,focus?ink:cream);
+    ui_text(cx-tw/2,by+bh-48+(39-ui_lineH(UI_NORMAL))/2,fit,focus?cream:ink,UI_NORMAL);
+    // The footer already advertises A: open. Keep the selected name pill
+    // and focus outline, without a badge crossing the rounded card edge.
 }
 
 void ui_cursor(int x, int y, int w, int h, int r, bool strong)
@@ -1203,7 +1259,7 @@ void ui_iconDraw(int icon, int x, int y, int size, uint32_t tint)
 }
 
 // ---------------- key hints ----------------
-static bool isKeyChar(char c) { return c == 'A' || c == 'B' || c == 'X' || c == 'Y' || c == 'L' || c == 'R' || c == '+'; }
+static bool isKeyChar(char c) { return c == '-' || c == 'A' || c == 'B' || c == 'X' || c == 'Y' || c == 'L' || c == 'R' || c == '+'; }
 
 static int hintRun(int x, int y, const char *text, bool draw, bool tight)
 {
@@ -1214,17 +1270,27 @@ static int hintRun(int x, int y, const char *text, bool draw, bool tight)
     while (*p) {
         // a key badge: one capital key letter standing alone
         bool prevOk = p == text || p[-1] == ' ' || p[-1] == '/';
+        if(prevOk && p[0]=='Z' && (p[1]=='R'||p[1]=='L') && (p[2]==':'||p[2]=='/'||p[2]==' ')) {
+            char k[]={p[0],p[1],0};
+            if(draw) {
+                ui_roundRect(cx,y,34,BADGE,8,TH(inkDeep,255));
+                ui_text(cx+(34-ui_textW(k,UI_SMALL))/2,y+(BADGE-ui_lineH(UI_SMALL))/2,k,TH(cream,255),UI_SMALL);
+            }
+            cx+=34; p+=2;
+            if(*p==':') { p++; while(*p==' ') p++; cx+=GAP; }
+            continue;
+        }
         if (isKeyChar(*p) && prevOk && (p[1] == ':' || p[1] == ' ' || p[1] == '/' || p[1] == 0)) {
             if (draw) {
-                ui_roundRect(cx, y, BADGE, BADGE, BADGE / 2, TH(rim,0x24u));
-                ui_roundOutline(cx, y, BADGE, BADGE, BADGE / 2, TH(rim,0xA0u), 2);
+                ui_roundRect(cx, y, BADGE, BADGE, BADGE / 2, TH(inkDeep,255));
+                ui_roundOutline(cx, y, BADGE, BADGE, BADGE / 2, TH(inkDeep,255), 2);
                 if (*p == '+') {                                  // two bars: always dead centre in the badge
                     const int mx = cx + BADGE / 2, my = y + BADGE / 2;
-                    ui_fill(mx - 5, my - 1, 10, 3, TH(ink,0xFFu));
-                    ui_fill(mx - 1, my - 5, 3, 10, TH(ink,0xFFu));
+                    ui_fill(mx - 5, my - 1, 10, 3, TH(cream,255));
+                    ui_fill(mx - 1, my - 5, 3, 10, TH(cream,255));
                 } else {
                     char k[2] = { *p, 0 };
-                    ui_text(cx + (BADGE - ui_textW(k, UI_SMALL)) / 2, y + (BADGE - ui_lineH(UI_SMALL)) / 2, k, TH(ink,0xFFu), UI_SMALL);
+                    ui_text(cx + (BADGE - ui_textW(k, UI_SMALL)) / 2, y + (BADGE - ui_lineH(UI_SMALL)) / 2, k, TH(cream,255), UI_SMALL);
                 }
             }
             cx += BADGE;
@@ -1236,6 +1302,7 @@ static int hintRun(int x, int y, const char *text, bool draw, bool tight)
         // a stretch of plain text up to the next key badge or a wide gap
         size_t n = 0;
         while (p[n] && n < sizeof(run) - 1) {
+            if (n && (p[n-1]==' '||p[n-1]=='/') && p[n]=='Z' && (p[n+1]=='L'||p[n+1]=='R') && (p[n+2]==':'||p[n+2]=='/'||p[n+2]==' ')) break;
             if (n > 0 && p[n - 1] == ' ' && isKeyChar(p[n]) && (p[n + 1] == ':' || p[n + 1] == ' ' || p[n + 1] == '/' || p[n + 1] == 0)) break;
             if (n > 0 && p[n - 1] == '/' && isKeyChar(p[n]) && p[n + 1] == ':') break;
             if (p[n] == ' ' && p[n + 1] == ' ') break;
@@ -1257,6 +1324,12 @@ static int hintRun(int x, int y, const char *text, bool draw, bool tight)
 int ui_hints(int x, int y, const char *text, int maxW)
 {
     bool tight = hintRun(x, y, text, false, false) > maxW;
+    if (tight && hintRun(x,y,text,false,true) > maxW) {
+        char fit[256];
+        int width = ui_textFit(fit,sizeof(fit),text,UI_SMALL,maxW);
+        ui_text(x,y+(22-ui_lineH(UI_SMALL))/2,fit,TH(ink,0xFFu),UI_SMALL);
+        return width;
+    }
     return hintRun(x, y, text, true, tight);
 }
 
@@ -1288,23 +1361,25 @@ void ui_bannerStyled(int icon, const char *title, const char *subtitle,
                      uint32_t subtitleColor, uint32_t subtitleBg)
 {
     const int h = 62, y = 86;
-    int tw = ui_textW(title, UI_LARGE);
+    char heading[160];
+    int tw = ui_textFit(heading,sizeof(heading),title,UI_LARGE,UI_W-190);
     int w = 52 + 20 + tw + 54;
     if (w < 300) w = 300;
     int x = (UI_W - w) / 2;
     ui_roundRect(x, y + 4, w, h, h / 2, TH(shadow,0x50u));
     ui_halo(x, y, w, h, h / 2, TH(accent,0x40u));
-    ui_roundRect(x, y, w, h, h / 2, TH(accentd,0xC8u));
+    ui_roundRect(x, y, w, h, h / 2, uiSurface(true));
     ui_roundRect(x + 6, y + 3, w - 12, 24, 14, 0xFFFFFF16u);
     ui_roundOutline(x, y, w, h, h / 2, TH(accent,0xB8u), 2);
     ui_glow(x + 44, y + h / 2, 34, TH(accent,0x38u));
     ui_iconDraw(icon, x + 16, y + 5, 52, 0xFFFFFFFFu);
-    ui_bounceText(x + 52 + 20 + 14, y + (h - ui_lineH(UI_LARGE)) / 2, title, C_TEXT, UI_LARGE);
+    ui_text(x + 52 + 20 + 14, y + (h - ui_lineH(UI_LARGE)) / 2, heading, C_TEXT, UI_LARGE);
     if (subtitle && subtitle[0]) {
         char fit[160];
         ui_textFit(fit, sizeof(fit), subtitle, UI_NORMAL, UI_W - 200);
         int textW = ui_textW(fit, UI_NORMAL);
         int subY = y + h + 10;
+        if (!subtitleBg) subtitleBg=uiSurface();
         if (subtitleBg) {
             int pillW = textW + 34;
             if (pillW > UI_W - 120) pillW = UI_W - 120;
@@ -1319,34 +1394,46 @@ void ui_bannerStyled(int icon, const char *title, const char *subtitle,
 void ui_listRow(int x, int y, int w, int h, int icon, const char *title, const char *sub,
                 const char *value, uint32_t valueColor, bool selected, bool chevron)
 {
-    int r = 20;
-    ui_roundRect(x, y + 3, w, h, r, TH(shadow,0x40u));
-    ui_roundRect(x, y, w, h, r, TH(glass,0xC0u));
-    ui_roundRect(x + 5, y + 3, w - 10, h / 2 - 4, r - 4, 0xFFFFFF0Cu);
-    ui_roundOutline(x, y, w, h, r, TH(lineLt,0x50u), 2);
-    if (selected) {
-        ui_halo(x, y, w, h, r, ((uint32_t)C_ACCENT & 0xFFFFFF00u) | (uint32_t)ui_pulse(80, 36, 80));
-        ui_roundRect(x, y, w, h, r, TH(accentd,0xA0u));
-        ui_roundOutline(x, y, w, h, r, ((uint32_t)C_ACCENT & 0xFFFFFF00u) | (uint32_t)ui_pulse(80, 150, 230), 3);
-    }
+    int r = h>=64 ? 20 : 14;
+    ui_roundRect(x,y+3,w,h,r,TH(shadow,0x55));
+    ui_roundRect(x,y,w,h,r,uiSurface(selected));
+    ui_roundOutline(x,y,w,h,r,selected?C_ACCENT:TH(lineLt,0x4A),selected?3:2);
+    if(selected) ui_roundRect(x+5,y+h/2-10,4,20,2,C_ACCENT);
     int isz = h - 18 > 64 ? 64 : h - 18;
     int tx = x + 18;
-    if (icon >= 0) { ui_iconDraw(icon, x + 16, y + (h - isz) / 2, isz, 0xFFFFFFFFu); tx = x + 16 + isz + 18; }
-    int rightPad = 22 + (chevron ? 26 : 0);
-    const int vsz = h >= 76 ? UI_LARGE : UI_NORMAL;        // compact rows show their value smaller
-    int vw = (value && value[0]) ? ui_textW(value, vsz) : 0;
-    char fit[96];
-    if (sub && sub[0]) {
-        ui_textFit(fit, sizeof(fit), title, UI_NORMAL, w - (tx - x) - rightPad - vw - 20);
-        ui_shadowText(tx, y + h / 2 - ui_lineH(UI_NORMAL) + 2, fit, C_TEXT, UI_NORMAL);
-        ui_textFit(fit, sizeof(fit), sub, UI_SMALL, w - (tx - x) - rightPad - vw - 20);
-        ui_text(tx, y + h / 2 + 4, fit, C_DIM, UI_SMALL);
-    } else {
-        ui_textFit(fit, sizeof(fit), title, UI_NORMAL, w - (tx - x) - rightPad - vw - 20);
-        ui_shadowText(tx, y + (h - ui_lineH(UI_NORMAL)) / 2, fit, C_TEXT, UI_NORMAL);
+    if (icon >= 0) {
+        int iy=y+(h-isz)/2;
+        ui_roundRect(x+16,iy,isz,isz,isz/3,TH(cream,0xFF));
+        ui_iconDraw(icon,x+16,iy,isz,0xFFFFFFFFu);
+        tx=x+16+isz+16;
     }
-    if (vw) ui_shadowText(x + w - rightPad - vw, y + (h - ui_lineH(vsz)) / 2, value, valueColor, vsz);
-    if (chevron) ui_text(x + w - 36, y + (h - ui_lineH(UI_LARGE)) / 2, ">", selected ? C_TEXT : C_DIM, UI_LARGE);
+    int rightPad = 22 + (chevron ? 26 : 0);
+    if (!chevron && value && (!strcmp(value,"On") || !strcmp(value,"Off"))) {
+        bool on=!strcmp(value,"On");
+        int sx=x+w-72, sy=y+h/2-12;
+        ui_roundRect(sx,sy,50,24,12,on?C_ACCENT:TH(lineLt,0x55));
+        ui_roundRect(sx+(on?29:3),sy+3,18,18,9,on?TH(shadow,255):C_TEXT);
+        rightPad+=62;
+    }
+    const int vsz = h >= 76 ? UI_LARGE : h < 44 ? UI_SMALL : UI_NORMAL;        // compact rows show their value smaller
+    char right[128];
+    int vw = value && *value ? ui_textFit(right,sizeof(right),value,vsz,(w-(tx-x)-rightPad)*3/5) : 0;
+    char fit[96];
+    const int titleSize = h < 44 || (sub && *sub && h < ui_lineH(UI_NORMAL)+ui_lineH(UI_SMALL)+6) ? UI_SMALL : UI_NORMAL;
+    const int titleH = ui_lineH(titleSize), subH = ui_lineH(UI_SMALL);
+    const int avail = w - (tx-x) - rightPad - vw - 20;
+    if (sub && *sub && h >= titleH+subH+2) {
+        const int ty=y+(h-titleH-subH)/2;
+        ui_textFit(fit,sizeof(fit),title,titleSize,avail);
+        ui_text(tx,ty,fit,C_TEXT,titleSize);
+        ui_textFit(fit,sizeof(fit),sub,UI_SMALL,avail);
+        ui_text(tx,ty+titleH,fit,C_DIM,UI_SMALL);
+    } else {
+        ui_textFit(fit,sizeof(fit),title,titleSize,avail);
+        ui_text(tx,y+(h-titleH)/2,fit,C_TEXT,titleSize);
+    }
+    if (vw) ui_shadowText(x + w - rightPad - vw, y + (h - ui_lineH(vsz)) / 2, right, valueColor, vsz);
+    if (chevron) ui_text(x + w - 36, y + (h - ui_lineH(UI_NORMAL)) / 2, ">", selected ? C_TEXT : C_DIM, UI_NORMAL);
 }
 
 void ui_sparkle(int cx, int cy, int size, uint32_t rgba, int phase)
@@ -1364,7 +1451,7 @@ void ui_chip(int x, int y, int w, int h, const char *label, bool active)
 {
     int r = h / 2;
     ui_roundRect(x, y + 2, w, h, r, TH(shadow,0x40u));
-    ui_roundRect(x, y, w, h, r, active ? C_ACCENTD : C_PANEL2);
+    ui_roundRect(x, y, w, h, r, active ? uiSurface(true) : uiSurface());
     if (active) ui_halo(x, y, w, h, r, TH(accent,0x50u));
     ui_roundRect(x + 4, y + 2, w - 8, h / 2 - 2, r > 4 ? r - 3 : r, 0xFFFFFF14u);
     ui_roundOutline(x, y, w, h, r, active ? TH(accent,0xD0u) : TH(outl,0x60u), 2);
@@ -1375,10 +1462,11 @@ void ui_chip(int x, int y, int w, int h, const char *label, bool active)
 
 void ui_noteLine(int y, const char *text, uint32_t rgba)
 {
+    y=std::min(y,666-ui_lineH(UI_SMALL)-6);
     char fit[200];
     ui_textFit(fit, sizeof(fit), text, UI_SMALL, UI_W - 120);
     int tw = ui_textW(fit, UI_SMALL), h = ui_lineH(UI_SMALL) + 12, w = tw + 36, x = (UI_W - w) / 2;
-    ui_roundRect(x, y - 6, w, h, h / 2, TH(panel,0xB0u));
+    ui_roundRect(x, y - 6, w, h, h / 2, uiSurface());
     ui_roundOutline(x, y - 6, w, h, h / 2, TH(lineLt,0x3Cu), 2);
     ui_text(x + 18, y, fit, rgba, UI_SMALL);
 }
@@ -1430,8 +1518,8 @@ void ui_amountEditor(const UiEditorView &v)
     snprintf(line, sizeof(line), "Current %s", v.noun);
     ui_text(358, cardY + 12, line, C_DIM, UI_SMALL);
     fmtU(a, sizeof(a), v.cur);
-    ui_shadowText(358, cardY + 44, a, C_TEXT, UI_NORMAL);
-    ui_text(358 + ui_textW(a, UI_NORMAL) + 8, cardY + 50, v.unit, C_DIM, UI_SMALL);
+    ui_text(358,cardY+44,a,C_TEXT,UI_NORMAL);
+    ui_text(358,cardY+78,v.unit,C_DIM,UI_SMALL);
 
     uint32_t nf = changed ? C_ACCENTD : TH(glass,0xC0u);
     ui_roundRect(650, cardY + 3, 370, cardH, 22, TH(shadow,0x40u));
@@ -1444,15 +1532,15 @@ void ui_amountEditor(const UiEditorView &v)
     if (!v.armed && !v.locked) ui_text(1020 - 14 - ui_textW("Tap to type", UI_SMALL), cardY + 12, "Tap to type", C_ACCENT, UI_SMALL);
     fmtU(b, sizeof(b), v.tgt);
     ui_shadowText(676, cardY + 44, b, changed ? C_TEXT : C_DIM, UI_NORMAL);
-    ui_text(676 + ui_textW(b, UI_NORMAL) + 8, cardY + 50, v.unit, C_DIM, UI_SMALL);
+    
     if (changed) {
         char d[24];
         bool up = v.tgt > v.cur;
         fmtU(d, sizeof(d), up ? v.tgt - v.cur : v.cur - v.tgt);
         snprintf(line, sizeof(line), "%s%s %s", up ? "+" : "-", d, v.unit);
-        ui_text(676, cardY + 82, line, up ? C_ACCENT : C_WARN, UI_SMALL);
+        char delta[64]; ui_textFit(delta,sizeof(delta),line,UI_SMALL,324); ui_text(676,cardY+82,delta,up?C_ACCENT:C_WARN,UI_SMALL);
     } else {
-        ui_text(676, cardY + 82, "No change yet", C_DIM, UI_SMALL);
+        snprintf(line,sizeof(line),"%s - no change yet",v.unit); ui_text(676,cardY+82,line,C_DIM,UI_SMALL);
     }
 
     // amount to add or remove
@@ -1476,7 +1564,7 @@ void ui_amountEditor(const UiEditorView &v)
         ui_button(R.primary.x, R.primary.y, R.primary.w, R.primary.h, v.primary, changed ? C_ACCENTD : C_PANEL, changed ? C_TEXT : C_DIM, UI_NORMAL);
         ui_button(R.zero.x, R.zero.y, R.zero.w, R.zero.h, v.zeroLabel, dim ? C_PANEL : C_PANEL2, dim ? C_DIM : C_TEXT, UI_NORMAL);
     }
-    if (v.armed) ui_noteLine(584, "This WRITES to your real save. A backup is made first.", C_WARN);
+    if (v.armed) ui_noteLine(584, ui_autoBackup() ? "A backup will be made before writing." : "Automatic backups are OFF. No backup will be made.", C_WARN);
     else if (v.note && v.note[0]) ui_noteLine(584, v.note, v.noteColor ? v.noteColor : C_DIM);
 }
 
@@ -1608,7 +1696,7 @@ static void varColumn(const UiRect *rows, int n, const char *title, const char *
         char num[12], fit[96];
         snprintf(num, sizeof(num), "%d", i + 1);
         ui_text(q.x + 22, q.y + (q.h - ui_lineH(UI_SMALL)) / 2, num, s ? C_TEXT : C_DIM, UI_SMALL);
-        ui_textFit(fit, sizeof(fit), names[i], UI_NORMAL, q.w - 80);
+        ui_textFit(fit, sizeof(fit), names[i], UI_NORMAL, q.w - 100);
         ui_text(q.x + 52, q.y + (q.h - ui_lineH(UI_NORMAL)) / 2, fit, C_TEXT, UI_NORMAL);
         if (s) ui_iconDraw(UI_ICON_OK, q.x + q.w - 38, q.y + 4, 28, 0xFFFFFFFFu);
     }
@@ -2056,6 +2144,17 @@ static void buildSceneThemes(void)
         T.passes = 2; T.pShape[0] = 1; T.pShape[1] = 1; T.pShape[2] = 1;
         T.pCol[0] = 0xE0702BFFu; T.pCol[1] = 0xC8452BFFu; T.pCol[2] = 0xE8B030FFu;
     }
+    {   // New Year Fireworks: midnight plaza with a moon and a gold haze
+        g_sth[THEME_NEWYEAR] = g_sth[THEME_SUMMER];
+        g_sth[THEME_NEWYEAR].id = THEME_NEWYEAR;
+        SceneTheme &T = g_sth[THEME_NEWYEAR];
+        SETA(sky, 0x0A0A2EFFu, 0x1A1F5AFFu, 0x3A2A7AFFu, 0x6A3A8AFFu, 0x9A5AA0FFu);
+        SETA(sea, 0x1A2250FFu, 0x141C44FFu, 0x0E1538FFu, 0x0A1030FFu);
+        T.hazeCol = 0xFFD56CFFu; T.hazeAmt = 0.22f;
+        T.sunKind = 1; T.sunDisc = 0xFFF4C8FFu; T.sunDisc2 = 0xFFFBE6FFu;
+        T.sunGlowA = 0xFFE08A00u; T.sunGlowB = 0xFFF0B800u;
+        T.sunX = 1020; T.sunY = 145; T.sunR = 33; T.cloudPct = 8; T.birds = 0; T.stars = true; T.shootingStars = true; T.fireworks = true;
+    }
     {   // Halloween Night: a huge moon, bats, ghosts, bare trees and glowing jack-o'-lanterns
         SceneTheme &T = g_sth[THEME_HALLOWEEN];
         SETA(sky, 0x150C34FFu, 0x2B1A5AFFu, 0x5C2E7EFFu, 0xA24280FFu, 0xE67850FFu);
@@ -2249,6 +2348,102 @@ static void tombstone(Canvas &c, float x, float y, float w, float h)
 }
 
 // Seasonal decorations, drawn over the finished island (before the soft vignette).
+// Half-resolution artwork cached by scene_setTheme. Keep the live crowd separate.
+static void paintMidnightPlaza(Canvas &c)
+{
+    const uint32_t snow=0xDEF4FFFFu, gold=0xFFD27AFFu, ink=0x322647FFu;
+    const uint32_t bulbs[]={gold,0xFF708AFFu,0x70FFF0FFu,0xD899FFFFu};
+    for(int x=-10;x<700;x+=62)
+        ellipse(c,x,219,80,34+(x+10)%29,0x453B70FFu);
+    box(c,320,295,330,81,0,0xB4C9ECFFu);
+    box(c,320,303,330,74,0,0x714561FFu);
+    for(int row=0;row<14;row++){
+        int w=24+row*2;
+        for(int x=(row%2)*w/2;x<670;x+=w)
+            box(c,x,233+row*10,w*.5f-.5f,4.6f,1,
+                mix(0xC27C73FFu,0x704264FFu,row*.045f+(hash32(x+row*641)%7)*.05f));
+    }
+    // Snow-laden firs frame the town hall.
+    for(int side=-1;side<=1;side+=2){
+        for(int i=0;i<4;i++){
+            int x=320+side*(149+i*53), y=222+i*5;
+            box(c,x,y-14,6,17,1,ink);
+            for(int j=0;j<3;j++){
+                int b=y-16-j*26, w=49-j*8;
+                float v[]={float(x-w),float(b),float(x),float(b-61),float(x+w),float(b)};
+                fillPoly(c,v,3,0x165067FFu);
+                v[1]-=12; v[5]-=12; v[0]+=9; v[4]-=9;
+                fillPoly(c,v,3,0xBDDFF6FFu);
+                ellipse(c,x,b-12,w-9,5,snow);
+                for(int k=-1;k<=1;k++) addLight(c,x+k*17,b-7-k*k*3,bulbs[(i+j+k+1)%4],0);
+            }
+            ellipse(c,x,y,47,9,snow);
+        }
+    }
+    ellipse(c,320,244,172,17,0x44244088u);
+    box(c,320,193,124,48,3,0x954B55FFu);
+    for(int j=0;j<13;j++)
+        for(int i=0;i<15;i++)
+            box(c,205+i*16+(j%2)*6,159+j*6,7.6f,2.6f,1,(i+j)%3?0xBC6460FFu:0xCC7364FFu);
+    float roof[]={180,156,212,115,428,115,460,156};
+    fillPoly(c,roof,4,0x214460FFu);
+    for(int j=0;j<5;j++) capsule(c,211-j*6,117+j*8,429+j*6,117+j*8,2,0x37617AFFu);
+    capsule(c,211,115,429,115,4,snow);
+    box(c,320,156,141,4,3,snow);
+    box(c,320,238,130,5,2,0xFFDBA6FFu);
+    box(c,320,245,135,3,2,0x9C7479FFu);
+    for(int side=-1;side<=1;side+=2){
+        for(int i=0;i<2;i++){
+            int x=320+side*(67+i*34);
+            box(c,x,198,14,24,3,0xFFE1ADFFu);
+            box(c,x,198,11,21,2,ink);
+            for(int a=-1;a<=1;a+=2) for(int b=-1;b<=1;b+=2)
+                box(c,x+a*5,198+b*10,4,9,1,b<0?0xFFAD52FFu:0xFFF59CFFu);
+            box(c,x,222,16,2,1,snow);
+            addLight(c,x,200,gold,1);
+        }
+        int x=320+side*44;
+        box(c,x,196,6,40,1,0xFFD5A2FFu);
+        box(c,x-2,196,3,40,1,0xFFF1D7FFu);
+        box(c,x,232,9,5,1,0xFFF1D7FFu);
+        box(c,320+side*15,203,15,33,2,ink);
+        box(c,320+side*15,203,13,31,1,0x396579FFu);
+        box(c,320+side*15,191,10,15,1,gold);
+        circle(c,320+side*5,214,2,gold);
+    }
+    float gable[]={252,157,320,90,388,157};
+    fillPoly(c,gable,3,0xFFCB91FFu);
+    for(int d=-1;d<=1;d+=2){
+        capsule(c,320,92,320+68*d,156,6,ink);
+        capsule(c,320,88,320+68*d,152,4,snow);
+        // Garlands and balloons anchored beside the square.
+        for(int i=0;i<14;i++){
+            float x=320+d*(57+i*19), y=144-6*i+36*sinf(i*.24166f);
+            capsule(c,x,y,x+19*d,138-6*i+36*sinf((i+1)*.24166f),.8f,ink);
+            circle(c,x,y+3,2.6f,bulbs[i%4]);
+            addLight(c,x,y+3,bulbs[i%4],0);
+        }
+        int x=320+171*d;
+        for(int i=-1;i<=1;i++){
+            int y=156+abs(i)*15;
+            capsule(c,x,242,x+i*17,y,.6f,snow);
+            ellipse(c,x+i*17,y,11,14,bulbs[i+1]);
+            ellipse(c,x+i*17-4,y-6,2,4,snow);
+        }
+        box(c,x,240,9,6,2,ink);
+    }
+    circle(c,320,128,23,ink); circle(c,320,128,20,gold); circle(c,320,128,18,0xFFF8DBFFu);
+    for(int i=0;i<12;i++) circle(c,320+15*cosf(i*.523599f),128+15*sinf(i*.523599f),1,ink);
+    capsule(c,320,128,320,115,1.6f,ink);
+    circle(c,320,128,3,0xDA5260FFu);
+    box(c,320,256,85,4,4,0x44244088u);
+    for(int x=265;x<=375;x+=110) box(c,x,239,4,17,2,ink);
+    box(c,320,223,79,24,6,ink);
+    box(c,320,222,77,22,5,gold);
+    box(c,320,222,74,19,4,0x1F2248FFu);
+    for(int x=250;x<=390;x+=10) for(int y=202;y<=242;y+=40) circle(c,x,y,1.25f,0xFFFFDFFFu);
+}
+
 static void paintExtras(Canvas &c)
 {
     const SceneTheme &T = *S_;
@@ -2383,6 +2578,21 @@ static void paintExtras(Canvas &c)
         addLight(c, 578.f, 288.f, 0xFFC24DFFu, 1);     // lit windows of the spooky house
         addLight(c, 614.f, 286.f, 0xFFC24DFFu, 1);
         break; }
+    case THEME_NEWYEAR: {
+        paintMidnightPlaza(c);
+        // bunting strung across the sky
+        static const uint32_t bc[4] = { 0xFFD56CFFu, 0xE8563FFFu, 0x6CE0FFFFu, 0xFF8AE0FFu };
+        for (int i = 0; i < 12; i++) {
+            const float x0 = 40.f + (float)i * 52.f, x1 = x0 + 52.f;
+            const float y0 = 12.f + 6.f * sinf(0.5f * (float)i), y1 = 12.f + 6.f * sinf(0.5f * (float)(i + 1));
+            capsule(c, x0, y0, x1, y1, 0.8f, 0x3A2A10D0u);
+            for (int k = 1; k <= 3; k++) {
+                const float t = (float)k / 4.f, fx = x0 + (x1 - x0) * t, fy = y0 + (y1 - y0) * t + 0.5f;
+                const float w[6] = { fx - 7.f, fy, fx + 7.f, fy, fx, fy + 16.f };
+                fillPoly(c, w, 3, bc[(i + k) & 3]);
+            }
+        }
+        break; }
     default: break;
     }
 }
@@ -2413,6 +2623,8 @@ void scene_paintBackdropTheme(uint32_t *px, int w, int h, int theme)
             float k = 1.f - fabsf((float)(y - HOR + 6)) / 30.f;
             if (k > 0.f) over(c, x, y, T.hazeCol, T.hazeAmt * k * k);
         }
+
+    if (theme == THEME_NEWYEAR) { paintExtras(c); return; }
 
     // ---- far islets and soft hills ----
     ellipse(c, 150.f, HOR + 2.f, 78.f, 12.f, T.islet[0]);
@@ -2619,15 +2831,68 @@ void scene_paintIcon(uint32_t *px, int n, int icon)
     memset(px, 0, (size_t)n * n * 4);
     const float K = n / 88.f;                              // painted for 88; scales if another size is asked for
     (void)K;
-    if (icon == UI_ICON_RACCOON) {                         // the raccoon brand mark: copy the embedded art, nearest-sampled to size n
+    if (icon == UI_ICON_RACCOON || icon == UI_ICON_RACCOON_NY) {   // the raccoon: copy the embedded art, nearest-sampled to size n
+        const bool ny = icon == UI_ICON_RACCOON_NY;
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++) {
                 int sx = x * RACCOON_ICON_W / n, sy = y * RACCOON_ICON_H_PX / n;
-                px[y * n + x] = RACCOON_ICON_PX[sy * RACCOON_ICON_W + sx];
+                uint32_t p = RACCOON_ICON_PX[sy * RACCOON_ICON_W + sx];
+                if (ny && (p & 255u) != 0u) {
+                    const float r = (float)(p >> 24) / 255.f, g = (float)((p >> 16) & 255u) / 255.f, b = (float)((p >> 8) & 255u) / 255.f;
+                    const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
+                    const float L = 0.3f * r + 0.59f * g + 0.11f * b;
+                    const bool blueish = (b > r + 0.12f) && (mx - mn > 0.25f);       // visor and flame keep their own colour
+                    if (!blueish) {
+                        // cartoon villager ramp: dark outline, orange fur, cream highlights
+                        uint32_t rgb = L < 0.25f ? 0x3A2418u : L < 0.42f ? 0xB8643Au : L < 0.62f ? 0xF0A25Eu : L < 0.80f ? 0xFFD9B0u : 0xFFF6E8u;
+                        p = (rgb << 8) | (p & 255u);
+                    }
+                }
+                px[y * n + x] = p;
             }
         return;
     }
     switch (icon) {
+    case UI_ICON_MAP: {
+        const float west[]={9,23,32,15,32,64,9,72}, centre[]={32,15,55,23,55,72,32,64},
+                    east[]={55,23,78,15,78,64,55,72};
+        fillPoly(c,west,4,0x93DD90FFu); fillPoly(c,centre,4,0x54BA95FFu); fillPoly(c,east,4,0xBAE89BFFu);
+        capsule(c,12,57,34,36,4,0xFFF2BBFFu); capsule(c,34,36,52,55,4,0xFFF2BBFFu);
+        capsule(c,52,55,75,43,4,0xFFF2BBFFu);
+        capsule(c,32,16,32,63,1,0x26485C55u); capsule(c,55,24,55,71,1,0x26485C55u);
+        ellipse(c,54,53,9,3,0x22525066u);
+        const float pin[]={40,31,68,31,54,53};
+        fillPoly(c,pin,3,0xE5464AFFu); circle(c,54,25,15,0xFF6259FFu);
+        circle(c,54,25,6,0xFFF9DAFFu); ellipse(c,47,16,3,2,0xFFFFFF90u);
+        break; }
+    case UI_ICON_GUIDE: {
+        box(c,44,46,34,26,6,0x269E92FFu);
+        for(int side : {-1,1}) {
+            int x=44+side*16;
+            box(c,x,42,15,25,5,0xFFF1CFFFu);
+            for(int i=0;i<4;i++) capsule(c,x-8,31+i*7,x+8-(i==3?6:0),31+i*7,1.5f,0x9E765AFFu);
+        }
+        box(c,60,26,5,12,1,0xFF735AFFu); break; }
+    case UI_ICON_THEME: {
+        circle(c,40,46,27,0xFABE53FFu);
+        for(int k=0;k<8;k++) {
+            float a=k*0.785398f;
+            capsule(c,40+30*cosf(a),46+30*sinf(a),40+35*cosf(a),46+35*sinf(a),2,0xF29840FFu);
+        }
+        circle(c,40,46,18,0xFFF1A4FFu);
+        circle(c,60,48,12,0xCCEEF8FFu); circle(c,49,53,9,0xFFFFFFFFu);
+        box(c,59,55,20,7,7,0xFFFFFFFFu); break; }
+    case UI_ICON_TEMPLATE: {
+        box(c,38,49,23,28,4,0x64BDD7FFu);box(c,48,39,23,28,4,0xFFF2CFFFu);
+        for(int i=0;i<4;i++) capsule(c,34,23+i*9,61,23+i*9,2,0xAB8866FFu);
+        circle(c,63,60,16,0x27B88CFFu);capsule(c,55,60,71,60,2,0xFFFFFFFFu);
+        capsule(c,63,52,63,68,2,0xFFFFFFFFu); break; }
+    case UI_ICON_STAR:
+        star5(c,44,46,37,20,0xE98D26FFu); star5(c,44,43,33,17,0xFFDD58FFu); break;
+    case UI_ICON_RESTORE: {
+        circle(c,44,44,32,0x32B69AFFu); circle(c,44,44,25,0xFFF5CCFFu);
+        capsule(c,44,28,44,44,3,0x275E62FFu); capsule(c,44,44,55,52,3,0x275E62FFu);
+        const float arrow[]={6,22,31,36,8,47}; fillPoly(c,arrow,3,0xEC8741FFu);break; }
     case 0: {   // Currency: a bag of bells with a star
         ellipse(c, 44, 70, 26, 5, 0x00000040u);
         ellipse(c, 44, 53, 25, 23, 0xE2AE45FFu);
@@ -2720,6 +2985,9 @@ void scene_paintIcon(uint32_t *px, int n, int icon)
         box(c, 44, 49, 34, 3, 0, 0xFFFFFF38u);
         leaf(c, 44, 55, 11.f, 5.8f, -0.78f, 0x2FD2B8FFu);
         capsule(c, 38, 61, 51, 49, 0.7f, 0x15867AFFu);
+        // A checked seal distinguishes verified copies from the file browser.
+        circle(c,61,58,17,0xFFF5CBFFu); circle(c,61,58,14,0x23AA87FFu);
+        capsule(c,54,58,59,63,2.5f,0xFFFFFFFFu); capsule(c,59,63,68,53,2.5f,0xFFFFFFFFu);
         break; }
     case 6: {   // Settings: a gear
         ellipse(c, 44, 76, 26, 4, 0x00000040u);
@@ -3299,7 +3567,27 @@ void makeSprite(int slot, int w, int h, bool smoothF, void (*paintFn)(uint32_t *
 }
 void paintGlowFn(uint32_t *p, int w, int, int) { scene_paintGlow(p, w); }
 void paintStarFn(uint32_t *p, int w, int, int) { scene_paintStar(p, w); }
-void paintIconFn(uint32_t *p, int w, int, int icon) { scene_paintIcon(p, w, icon); }
+// Bake a two-tone sticker edge once at startup. Keep the mascot and scenery unchanged.
+void paintIconFn(uint32_t *p, int w, int, int icon)
+{
+    scene_paintIcon(p,w,icon);
+    if (w!=SCENE_ICON || icon==UI_ICON_RACCOON || icon==UI_ICON_RACCOON_NY || icon==UI_ICON_LEAF) return;
+    uint8_t mask[SCENE_ICON*SCENE_ICON], edge[SCENE_ICON*SCENE_ICON];
+    for(int i=0;i<w*w;i++) mask[i]=(uint8_t)p[i];
+    for(int pass=0;pass<3;pass++) {
+        for(int y=0;y<w;y++) for(int x=0;x<w;x++) {
+            int i=y*w+x, a=mask[i];
+            if(x && mask[i-1]>a) a=mask[i-1];
+            if(x+1<w && mask[i+1]>a) a=mask[i+1];
+            if(y && mask[i-w]>a) a=mask[i-w];
+            if(y+1<w && mask[i+w]>a) a=mask[i+w];
+            edge[i]=(uint8_t)a;
+            if(mask[i]<108 && a>=108)
+                p[i]=(pass==0 ? 0x39446200u : 0xFFFCED00u) | (unsigned)a;
+        }
+        memcpy(mask,edge,sizeof(mask));
+    }
+}
 
 } // namespace
 
@@ -3532,23 +3820,135 @@ static void drawGhost(int x, int y, int s, int a, uint32_t f)
 }
 
 // A firework: a rocket climbs, then bursts into two rings of glowing sparks that droop and fade.
+static inline bool sceneNewYear(void) { return g_themeId == THEME_NEWYEAR; }
+
+// A dodo, one of the island's birds: bobbing, with a little party hat.
+static void drawDodo(int x, int y, int dir, uint32_t f, bool anim)
+{
+    const int bob = anim ? (int)(sinf((float)f * 0.12f + (float)x) * 3.f) : 0;
+    const int by = y + bob;
+    const uint32_t BODY = 0xC9A06AFFu, BELLY = 0xF0DCB0FFu, BEAK = 0xF2B33DFFu;
+    ui_roundRect(x - 22, y - 4, 44, 8, 4, 0x0A2E2C30u);                    // shadow
+    ui_roundRect(x - 8, by - 12, 5, 12, 2, BEAK);                          // legs
+    ui_roundRect(x + 3, by - 12, 5, 12, 2, BEAK);
+    disc(x, by - 26, 19, BODY);                                            // round body
+    disc(x - dir * 4, by - 24, 12, BELLY);
+    disc(x + dir * 12, by - 48, 12, BODY);                                 // head
+    ui_roundRect(x + dir * 18 - (dir < 0 ? 16 : 0), by - 52, 16, 7, 3, BEAK);   // hooked beak
+    disc(x + dir * 14, by - 50, 2, 0x1B4F4CFFu);                          // eye
+    ui_roundRect(x + dir * 12 - 6, by - 66, 12, 14, 5, 0xFF8AE0FFu);      // party hat
+    ui_roundRect(x - dir * 16 - 4, by - 40, 10, 12, 5, 0x9A8F80FFu);      // tail tuft
+}
+
+// The marquee uses local civil time, independently of any loaded island.
+static void plazaMessage(char *out, size_t size, const struct tm &t)
+{
+    if(t.tm_mon==11 && t.tm_mday==31){
+        int left=86400-(t.tm_hour*3600+t.tm_min*60+t.tm_sec);
+        snprintf(out,size,"%02d:%02d:%02d",left/3600,(left/60)%60,left%60);
+    }else
+        snprintf(out,size,"%d",1900+t.tm_year);
+}
+
+static void drawMidnightParty(uint32_t f,bool anim)
+{
+    char label[32]="MIDNIGHT";
+    time_t now=time(NULL);
+    struct tm t;
+    if(now>100000 && localtime_r(&now,&t)) plazaMessage(label,sizeof(label),t);
+    const char *title="HAPPY NEW YEAR!";
+    ui_text(640-ui_textW(title,UI_NORMAL)/2,429-ui_lineH(UI_NORMAL)/2,title,0xFFF5CAFFu,UI_NORMAL);
+    ui_text(640-ui_textW(label,UI_LARGE)/2,459-ui_lineH(UI_LARGE)/2,label,0xFFDC77FFu,UI_LARGE);
+
+    enum { Cub, Hare, Tabby, Pup, Panda, Fox };
+    static const struct Guest {int x,y,kind; uint32_t fur,coat;} guests[]={
+        {155,549,Hare,0xFFD6EDFFu,0xE65176FFu},{356,559,Cub,0xECA265FFu,0x308997FFu},
+        {924,559,Fox,0xFF965BFFu,0x4764BCFFu},{1125,549,Panda,0xFFF5DCFFu,0xD65660FFu},
+        {250,658,Tabby,0x92D9DCFFu,0x5755AEFFu},{478,669,Pup,0xFFE4B2FFu,0xBE4774FFu},
+        {802,669,Hare,0xCEB7FFFFu,0x237F81FFu},{1030,658,Cub,0xCC865EFFu,0x295C94FFu}
+    };
+    const uint32_t cream=0xFFF6DBFFu, ink=0x35263FFFu, gold=0xFFDA71FFu;
+    for(const Guest &g:guests){
+        int x=g.x, d=x<640?1:-1;
+        float phase=(f%3600)*.08726646f+x*.039f;
+        float beat=anim?sinf(phase):0.f;
+        int y=g.y-(beat>0?(int)(beat*13):0), h=y-85;
+        uint32_t ear=g.kind==Panda?ink:g.kind==Pup?0x915240FFu:g.fur;
+        ui_roundRect(x-38,g.y-6,76,14,7,0x30193168u);
+        for(int s=-1;s<=1;s+=2){
+            ui_roundRect(x+s*12-7,y-21,14,22,7,ear);
+            int ax=x+s*46, ay=y-55-(s==d?19:0)+(int)(beat*10)*s;
+            line(x+s*19,y-44,ax,ay,13,g.coat);
+            if(s==d){
+                uint32_t glow=g.kind%2?0x82FFFFFFu:0xFFDF83FFu;
+                line(ax,ay,ax+s*10,ay-28,7,glow);
+                sprGlow(ax+s*7,ay-20,24,glow);
+            }
+            disc(ax,ay,8,g.fur);
+            int ex=x+s*24;
+            if(g.kind==Hare){
+                ui_roundRect(ex-9,h-66,18,54,9,ear);
+                ui_roundRect(ex-5,h-58,10,36,5,0xF48299FFu);
+            }else if(g.kind==Tabby || g.kind==Fox){
+                tri(ex-12,h-48,24,34,ear); tri(ex-7,h-41,14,24,0xFFB3A0FFu);
+            }else if(g.kind==Pup) ui_roundRect(ex+s*9-11,h-24,22,49,11,ear);
+            else {disc(ex,h-24,14,ear);disc(ex,h-24,8,0xDC897FFFu);}
+        }
+        ui_roundRect(x-24,y-63,48,53,16,g.coat);
+        ui_roundRect(x-23,y-23,46,5,2,cream);
+        ui_roundRect(x-27,y-59,54,15,7,gold);
+        ui_roundRect(x+7,y-54,10,25,4,gold);
+        ui_roundRect(x-34,h-31,68,62,29,g.fur);
+        if(g.kind==Tabby) for(int i=-1;i<=1;i++) ui_roundRect(x+10*i-3,h-29,6,12,3,0x437B92FFu);
+        int face=x+4*d;
+        for(int s=-1;s<=1;s+=2){
+            int ex=face+13*s;
+            if(g.kind==Panda) disc(ex,h-2,10,ink);
+            if(beat>.55f && g.kind!=Panda){
+                line(ex-4,h-1,ex,h-5,3,ink);line(ex,h-5,ex+4,h-1,3,ink);
+            }else{
+                ui_roundRect(ex-4,h-9,8,14,4,ink);disc(ex-1,h-6,2,cream);
+            }
+            ui_roundRect(face+s*22-5,h+6,10,6,3,0xFF928DFFu);
+        }
+        ui_roundRect(face-14,h+4,28,21,10,cream);
+        ui_roundRect(face-5,h+5,10,6,3,ink);
+        disc(face,h+16,5,ink);disc(face,h+18,3,0xF67079FFu);
+        tri(x-17,h-60,34,35,g.coat);
+        ui_roundRect(x-17,h-30,34,6,3,gold);disc(x,h-60,5,gold);
+        disc(x,h-40,3,cream);
+    }
+    drawDodo(590,618,1,f,anim);
+    drawDodo(690,618,-1,f,anim);
+    const uint32_t bits[]={gold,0x81FFE8FFu,0xFFA2CAFFu,cream};
+    for(unsigned i=0;i<52;i++){
+        uint32_t seed=hash32(i+551);
+        int x=30+int(seed%1220)+int(14*sinf((f%360)*.0349066f+i));
+        int y=315+int(((seed>>12)+f*(1+i%2))%375);
+        if(x>475 && x<805 && y<500) continue;
+        be_fill(x,y,(i%2)?4:8,(i%2)?8:4,bits[i%4]);
+    }
+}
+
 static void drawFireworks(uint32_t f, bool anim)
 {
     static const uint32_t PAL[6] = { 0xFF5A5AFFu, 0xFFD56CFFu, 0x6CE0FFFFu, 0xFF8AE0FFu, 0x8AFF9AFFu, 0xFFA040FFu };
     const uint32_t tt = anim ? f : 240u;
-    for (uint32_t k = 0; k < 3; k++) {
-        const uint32_t per = 330u, t0 = (tt + k * 110u) % per, n = (tt + k * 110u) / per;
+    const uint32_t K = sceneNewYear() ? 6u : 3u;                     // more rockets for New Year
+    for (uint32_t k = 0; k < K; k++) {
+        const uint32_t per = 330u, t0 = (tt + k * (sceneNewYear() ? 55u : 110u)) % per, n = (tt + k * (sceneNewYear() ? 55u : 110u)) / per;
         const uint32_t h = hash32(n * 7919u + k * 104729u + 17u);
-        const int cx = 160 + (int)(h % 900u), cy = 70 + (int)((h >> 12) % 170u);
+        const int cx = sceneNewYear() ? 106 + (int)(h % 808u) : 160 + (int)(h % 900u);
+        const int cy = sceneNewYear() ? 74 + (int)((h >> 12) % 36u) : 70 + (int)((h >> 12) % 170u);
         const uint32_t col = PAL[(h >> 20) % 6u], col2 = PAL[(h >> 24) % 6u];
         if (t0 < 36u) {                                              // the rocket
             const float p = (float)t0 / 36.f;
-            const int ry = 430 - (int)((430.f - (float)cy) * p * (2.f - p));
+            const int startY = sceneNewYear() ? 180 : 430; const int ry = startY - (int)((startY - (float)cy) * p * (2.f - p));
             for (int j = 0; j < 6; j++) sprGlow(cx, ry + j * 8, 9 - j, RGBA(255, 226, 160, 210 - j * 32));
         } else if (t0 < 186u) {                                      // the burst
             const float p = (float)(t0 - 36u) / 150.f;
             const float e = 1.f - (1.f - p) * (1.f - p) * (1.f - p);
-            const float R = 60.f + (float)((h >> 8) % 60u);
+            const float R = sceneNewYear() ? 52.f + (float)((h >> 8) % 32u) : 60.f + (float)((h >> 8) % 60u);
             int alpha = p < 0.2f ? 255 : (int)(255.f * (1.f - (p - 0.2f) / 0.8f));
             if (alpha < 0) alpha = 0;
             const int N = 28;
@@ -3702,7 +4102,7 @@ void scene_draw(uint32_t frame)
     // ---- clouds drift left to right and wrap ----
     for (int i = 0; i < NCLOUD; i++) {
         const Cloud &c = g_cl[i];
-        if (c.spr < 0) continue;
+        if (c.spr < 0 || (sceneNewYear() && c.y + c.h > 177)) continue;
         int span = UI_W + c.w;
         int x = (int)(((uint32_t)c.x0 + f * c.speed16 / 16u) % (uint32_t)span) - c.w;
         be_spriteDraw(c.spr, x, c.y, c.w, c.h, (T.cloudTint & 0xFFFFFF00u) | (uint32_t)(c.alpha * T.cloudPct / 100), BE_BLEND_ALPHA, 0);
@@ -3736,7 +4136,7 @@ void scene_draw(uint32_t frame)
     }
 
     // ---- the little windmill's sails (the tower is part of the backdrop) ----
-    {
+    if (!sceneNewYear()) {
         const float rot = (float)f * 0.022f;
         for (int i = 0; i < 4; i++) {
             const float a = rot + (float)i * 1.5708f;
@@ -3748,17 +4148,19 @@ void scene_draw(uint32_t frame)
     }
 
     if (anim) {
-        // ---- a present balloon drifts past, like on the island ----
-        const int bx = (int)((f % 1700u) * 1.1f) - 90, by = 300 + (int)(sinf((float)f * 0.03f) * 24.f);
-        ui_roundRect(bx, by, 62, 72, 31, T.balloonA);
-        ui_roundRect(bx + 8, by, 46, 72, 23, T.balloonB);
-        ui_roundRect(bx + 22, by, 18, 72, 9, T.balloonA);
-        ui_roundRect(bx + 12, by + 10, 14, 20, 7, 0xFFFFFF90u);
-        line(bx + 18, by + 66, bx + 25, by + 100, 2, 0xF7EDC9FFu);
-        line(bx + 44, by + 66, bx + 37, by + 100, 2, 0xF7EDC9FFu);
-        ui_roundRect(bx + 15, by + 98, 32, 26, 6, T.balloonBasket);
-        ui_roundRect(bx + 29, by + 98, 4, 26, 1, 0xFFF3D8FFu);
-        ui_roundRect(bx + 15, by + 108, 32, 4, 1, 0xFFF3D8FFu);
+        if (!sceneNewYear()) {
+            // ---- a present balloon drifts past, like on the island ----
+            const int bx = (int)((f % 1700u) * 1.1f) - 90, by = 300 + (int)(sinf((float)f * 0.03f) * 24.f);
+            ui_roundRect(bx, by, 62, 72, 31, T.balloonA);
+            ui_roundRect(bx + 8, by, 46, 72, 23, T.balloonB);
+            ui_roundRect(bx + 22, by, 18, 72, 9, T.balloonA);
+            ui_roundRect(bx + 12, by + 10, 14, 20, 7, 0xFFFFFF90u);
+            line(bx + 18, by + 66, bx + 25, by + 100, 2, 0xF7EDC9FFu);
+            line(bx + 44, by + 66, bx + 37, by + 100, 2, 0xF7EDC9FFu);
+            ui_roundRect(bx + 15, by + 98, 32, 26, 6, T.balloonBasket);
+            ui_roundRect(bx + 29, by + 98, 4, 26, 1, 0xFFF3D8FFu);
+            ui_roundRect(bx + 15, by + 108, 32, 4, 1, 0xFFF3D8FFu);
+        }
 
         // ---- something zooms across every so often: the jetpack raccoon, Santa's sleigh or a witch ----
         const uint32_t cyc = (f + 500u) % 1000u;
@@ -3781,7 +4183,7 @@ void scene_draw(uint32_t frame)
                 sprGlow(kx - 28, ky + 28, 26 + (int)((f / 2u) % 6u) * 2, RGBA(255, 140, 40, 190));
                 drawWitch(kx, ky);
             } else {
-                const int kx = (int)(cyc * 4u) - 140, ky = 380 - (int)(cyc * 7u / 10u) + (int)(sinf((float)cyc * 0.09f) * 16.f);
+                const int kx = (int)(cyc * 4u) - 140, ky = (sceneNewYear() ? 86 : 380 - (int)(cyc * 7u / 10u)) + (int)(sinf((float)cyc * 0.09f) * 16.f);
                 for (int k = 1; k <= 10; k++) {                               // smoke puffs
                     const int r = 20 - k, px_ = kx - k * 26, py_ = ky + 96 + k * 4 + (int)(sinf((float)(cyc + k * 9u) * 0.2f) * 5.f);
                     disc(px_, py_, r, RGBA(255, 255, 255, 190 - k * 17));
@@ -3792,44 +4194,53 @@ void scene_draw(uint32_t frame)
                                   (k & 1 ? RGBA(255, 232, 130, 0) : RGBA(150, 240, 255, 0)) | (uint32_t)(245 - k * 26), BE_BLEND_ADD, 0);
                 }
                 sprGlow(kx + 22, ky + 66, 30 + (int)((f / 2u) % 6u) * 2, RGBA(150, 230, 255, 200));   // glow at the jetpack nozzle
-                ui_iconDraw(UI_ICON_RACCOON, kx + 8, ky - 6, 100, 0xFFFFFFFFu);
+                ui_iconDraw(sceneNewYear() ? UI_ICON_RACCOON_NY : UI_ICON_RACCOON, kx + 8, ky - 6, 100, 0xFFFFFFFFu);
+                if (sceneNewYear()) {                                      // a banner towed behind the jetpack
+                    const char *greeting = "Happy New Year!";
+                    const int width = ui_textW(greeting, UI_NORMAL) + 36;
+                    ui_roundRect(kx - width, ky, width, 52, 14, 0xFFD56CFFu);
+                    ui_roundRect(kx - width + 6, ky + 6, width - 12, 40, 11, 0x1C1A4AF0u);
+                    ui_text(kx - width + 18, ky + 26 - ui_lineH(UI_NORMAL)/2, greeting, 0xFFD56CFFu, UI_NORMAL);
+                }
             }
         }
     }
 
-    // ---- sea sparkles under the sun ----
-    for (int i = 0; i < 9; i++) {
-        int y = 446 + i * 16;
-        int wob = anim ? (int)(tri255(f * 2u + (uint32_t)i * 37u) - 128) / 8 : 0;
-        int w = 104 - i * 5 + (anim ? (int)(tri255(f + (uint32_t)i * 59u) / 14) : 6);
-        int a = 60 + (anim ? tri255(f * 2u + (uint32_t)i * 71u) / 5 : 22);
-        if (g_sceneSpr[SPR_GLOW] >= 0)
-            be_spriteDraw(g_sceneSpr[SPR_GLOW], T.sunX + wob - w / 2, y, w, 8, (T.sparkle & 0xFFFFFF00u) | (uint32_t)a, BE_BLEND_ADD, 0);
-    }
-    if (g_sceneSpr[SPR_STAR] >= 0) {                                  // little twinkles on the waves
-        for (int i = 0; i < 12; i++) {
-            const uint32_t seed = hash32((uint32_t)i * 7919u + 11u);
-            const int x = 60 + (int)(seed % 1160u), y = 450 + (int)((seed >> 12) % 190u);
-            const int t = anim ? (int)tri255(f * 2u + (seed >> 5)) : 120;
-            const int sz = 10 + t / 18;
-            be_spriteDraw(g_sceneSpr[SPR_STAR], x - sz / 2, y - sz / 2, sz, sz, (T.sparkle & 0xFFFFFF00u) | (uint32_t)(t * 3 / 4), BE_BLEND_ADD, 0);
+    if (sceneNewYear()) {
+        drawMidnightParty(f, anim);
+    } else {
+        // ---- sea sparkles under the sun ----
+        for (int i = 0; i < 9; i++) {
+            int y = 446 + i * 16;
+            int wob = anim ? (int)(tri255(f * 2u + (uint32_t)i * 37u) - 128) / 8 : 0;
+            int w = 104 - i * 5 + (anim ? (int)(tri255(f + (uint32_t)i * 59u) / 14) : 6);
+            int a = 60 + (anim ? tri255(f * 2u + (uint32_t)i * 71u) / 5 : 22);
+            if (g_sceneSpr[SPR_GLOW] >= 0)
+                be_spriteDraw(g_sceneSpr[SPR_GLOW], T.sunX + wob - w / 2, y, w, 8, (T.sparkle & 0xFFFFFF00u) | (uint32_t)a, BE_BLEND_ADD, 0);
         }
-    }
+        if (g_sceneSpr[SPR_STAR] >= 0) {                                  // little twinkles on the waves
+            for (int i = 0; i < 12; i++) {
+                const uint32_t seed = hash32((uint32_t)i * 7919u + 11u);
+                const int x = 60 + (int)(seed % 1160u), y = 450 + (int)((seed >> 12) % 190u);
+                const int t = anim ? (int)tri255(f * 2u + (seed >> 5)) : 120;
+                const int sz = 10 + t / 18;
+                be_spriteDraw(g_sceneSpr[SPR_STAR], x - sz / 2, y - sz / 2, sz, sz, (T.sparkle & 0xFFFFFF00u) | (uint32_t)(t * 3 / 4), BE_BLEND_ADD, 0);
+            }
+        }
 
-    // ---- a little sailboat drifts along the horizon ----
-    {
-        const int tt = anim ? (int)((f * 6u / 10u) % 1560u) : 400;
-        const int sx = 260 + (tt < 780 ? tt : 1560 - tt);
-        const int sy = 438 + (anim ? (int)(sinf((float)f * 0.05f) * 3.f) : 0);
-        ui_roundRect(sx - 30, sy, 60, 12, 6, T.boatHull);
-        ui_roundRect(sx - 30, sy, 60, 4, 2, T.boatStripe);
-        be_fill(sx - 1, sy - 40, 3, 40, 0xB8895AFFu);
-        tri(sx + 3, sy - 40, 24, 36, T.boatSail);
-        tri(sx - 24, sy - 30, 20, 26, T.boatJib);
-    }
+        // ---- a little sailboat drifts along the horizon ----
+        {
+            const int tt = anim ? (int)((f * 6u / 10u) % 1560u) : 400;
+            const int sx = 260 + (tt < 780 ? tt : 1560 - tt);
+            const int sy = 438 + (anim ? (int)(sinf((float)f * 0.05f) * 3.f) : 0);
+            ui_roundRect(sx - 30, sy, 60, 12, 6, T.boatHull);
+            ui_roundRect(sx - 30, sy, 60, 4, 2, T.boatStripe);
+            be_fill(sx - 1, sy - 40, 3, 40, 0xB8895AFFu);
+            tri(sx + 3, sy - 40, 24, 36, T.boatSail);
+            tri(sx - 24, sy - 30, 20, 26, T.boatJib);
+        }
 
-    // ---- the villagers fishing ----
-    {
+        // ---- the villagers fishing ----
         static const Fisher FS[2] = {
             { 892, 596, -1, 668, 0,   0, 0xA8E6C4FFu, 0xF4FFF2FFu, 0xF2D98AFFu },   // on the dock
             { 196, 676,  1, 648, 330, 1, 0xFFC9A8FFu, 0xFFF3E4FFu, 0xF5E4A0FFu },   // on the beach
@@ -4078,10 +4489,11 @@ void ui_creamCard(int x, int y, int w, int h, const char *title, uint32_t tag)
     ui_roundRect(x, y + 6, w, h, 40, TH(shadow,0x55u));
     ui_roundRect(x, y, w, h, 40, TH(cream,0xFFu));
     char fit[120];
-    ui_textFit(fit, sizeof(fit), title, UI_LARGE, w - 100);
+    ui_textFit(fit, sizeof(fit), title, UI_LARGE, w - 236);
     const int tw = ui_textW(fit, UI_LARGE), pw = tw + 90 > 420 ? tw + 90 : 420;
-    ui_roundRect(x + (w - pw) / 2, y - 26, pw, 58, 29, tag);
-    ui_bounceText(x + (w - tw) / 2, y + 3 - ui_lineH(UI_LARGE) / 2, fit, 0xFFFFFFFFu, UI_LARGE);
+    ui_roundOutline(x+7,y+7,w-14,h-14,33,TH(creamEdge,255),2);
+    ui_roundRect(x + (w - pw) / 2, y - 26, pw, 58, 29, uiMix(tag,TH(shadow,255),55));
+    ui_text(x + (w - tw) / 2, y + 3 - ui_lineH(UI_LARGE) / 2, fit, 0xFFFFFFFFu, UI_LARGE);
 }
 
 // While a save is being checked or written: the cat and the latest progress lines on the same card.
@@ -4089,7 +4501,7 @@ void ui_consoleUpdate(void)
 {
     if (!g_gui) { consoleUpdate(NULL); return; }
     ui_beginFrame(g_crumb, "Please wait: your save is being checked or written. Do not close the app.");
-    ui_dim(60);
+    ui_dim(112);
     const int w = 860, h = 440, x = (UI_W - w) / 2, y = 130;
     ui_creamCard(x, y, w, h, "Working on your island", TH(olive,0xFFu));
     const uint32_t f = ui_animOn() ? ui_frameCount() : 0;
@@ -4118,6 +4530,10 @@ void ui_fill(int x, int y, int w, int h, uint32_t rgba) { be_fill(x, y, w, h, rg
 int  ui_imageCreate(const uint32_t *rgba, int w, int h) { return be_spriteCreate(rgba, w, h, false); }
 bool ui_imageUpdate(int image, const uint32_t *rgba, int w, int h) { return be_spriteUpdate(image, rgba, w, h) == 0; }
 void ui_imageDraw(int image, int x, int y, int w, int h) { be_spriteDraw(image, x, y, w, h, 0xFFFFFFFFu, BE_BLEND_ALPHA, 0); }
+void ui_triangles(const float *xy, const uint32_t *rgba, int stride, int count, int cx, int cy, int cw, int ch)
+{
+    be_triangles(xy, rgba, stride, count, cx, cy, cw, ch);
+}
 
 void ui_outline(int x, int y, int w, int h, uint32_t rgba)
 {
@@ -4129,7 +4545,8 @@ void ui_outline(int x, int y, int w, int h, uint32_t rgba)
 
 void ui_text(int x, int y, const char *s, uint32_t rgba, int size)
 {
-    if (ui_contrastOn()) {                                   // high contrast: a dark outline round every line
+    // Outline light type only. A dark stroke closes the counters of dark text on cream.
+    if (ui_contrastOn() && 3*(rgba>>24)+6*((rgba>>16)&255)+((rgba>>8)&255)>1500) {
         const uint32_t o = TH(contr,0xF0u);
         be_text(x - 1, y, s, o, size); be_text(x + 1, y, s, o, size);
         be_text(x, y - 1, s, o, size); be_text(x, y + 1, s, o, size);
@@ -4142,8 +4559,8 @@ int  ui_lineH(int size) { return be_lineH(size); }
 void ui_panel(int x, int y, int w, int h, const char *title)
 {
     ui_roundRect(x, y + 4, w, h, UI_R_LG, TH(shadow,0x44u));                    // soft shadow
-    ui_roundRect(x, y, w, h, UI_R_LG, C_PANEL);
-    ui_roundRect(x + 6, y + 4, w - 12, (title && title[0]) ? 30 : 22, UI_R_MD, 0xFFFFFF0Cu);   // glass sheen
+    ui_roundRect(x, y, w, h, UI_R_LG, uiSurface());
+    if(title && *title) ui_roundRect(x+8,y+4,w-16,32,UI_R_MD,TH(lineLt,0x10));
     ui_roundOutline(x, y, w, h, UI_R_LG, C_LINE, 2);
     if (title && title[0]) {
         char t[160];
@@ -4219,15 +4636,20 @@ static void drawHeader(const char *crumb)
 {
     // brand: leaf mark, name, subtitle and version, on a cream pill
     int tw = be_textW("Nook", UI_LARGE) + be_textW("Stop", UI_LARGE);
-    int subW = be_textW(UI_SUBTITLE, UI_SMALL);
-    int vW = 0;                                          // the build number lives in the footer now
-    int pillW = 84 + tw + 14 + (subW > vW ? subW : vW) + 22;
+    char subtitleFit[96];
+    int subW=ui_textFit(subtitleFit,sizeof(subtitleFit),UI_SUBTITLE,UI_SMALL,std::max(0,490-104-tw));
+    int pillW = 84 + tw + 14 + subW + 6;
     creamPill(16, 8, pillW, 58);
     ui_iconDraw(UI_ICON_RACCOON, 30, 16, 44, 0xFFFFFFFFu);
-    ui_text(82, 13, "Nook", TH(brandA,0xFFu), UI_LARGE);
-    ui_text(82 + be_textW("Nook", UI_LARGE), 13, "Stop", TH(alt,0xFFu), UI_LARGE);
+    if (ui_themeActive() == THEME_NEWYEAR) {                    // a party hat on the mark for New Year
+        ui_roundRect(40, 0, 18, 18, 7, 0x6CE0FFFFu);
+        ui_roundRect(40, 12, 18, 5, 2, 0xFFD56CFFu);
+        disc(49, 1, 3, 0xFFD56CFFu);
+    }
+    ui_text(82, 37-ui_lineH(UI_LARGE)/2, "Nook", TH(brandA,0xFFu), UI_LARGE);
+    ui_text(82 + be_textW("Nook", UI_LARGE), 37-ui_lineH(UI_LARGE)/2, "Stop", TH(alt,0xFFu), UI_LARGE);
     int sx = 82 + tw + 14;
-    ui_text(sx, 14, UI_SUBTITLE, TH(inkMute,0xFFu), UI_SMALL);
+    ui_text(sx, 37-ui_lineH(UI_SMALL)/2, subtitleFit, TH(ink,255), UI_SMALL);
 
     // status: the island name, when the save was last written, and the time with the clock
     char clk[8] = "";
@@ -4239,26 +4661,29 @@ static void drawHeader(const char *crumb)
         if (localtime_r(&st, &tmv)) snprintf(saved, sizeof(saved), "saved %02d:%02d", tmv.tm_hour, tmv.tm_min);
     }
     char islandFit[40];
-    ui_textFit(islandFit, sizeof(islandFit), g_island[0] ? g_island : "Dream Island", UI_NORMAL, 200);
-    int line2 = be_textW(saved, UI_SMALL) + (saved[0] && clk[0] ? 14 : 0) + be_textW(clk, UI_SMALL);
-    int w = be_textW(islandFit, UI_NORMAL);
-    if (line2 > w) w = line2;
-    int inner = 74 + w + 22;
-    if (inner < 228) inner = 228;
-    if (inner > 360) inner = 360;
+    ui_textFit(islandFit, sizeof(islandFit), g_island[0] ? g_island : "NookStop", UI_NORMAL, 178);
+    int inner = 260;
     int px = UI_W - 16 - inner;
     creamPill(px, 8, inner, 58);
     if (ui_clockOn()) drawClockFace(px + 40, 37, 24);
-    ui_text(px + 74, 11, islandFit, TH(ink,0xFFu), UI_NORMAL);
-    if (saved[0]) ui_text(px + 74, 35, saved, TH(inkMute,0xFFu), UI_SMALL);
-    if (clk[0]) ui_text(px + inner - 22 - be_textW(clk, UI_SMALL), 35, clk, TH(ink,0xFFu), UI_SMALL);
+    else ui_iconDraw(UI_ICON_ISLAND,px+14,12,50,0xFFFFFFFFu);
+    ui_text(px + 66, saved[0] || clk[0]?11:37-ui_lineH(UI_NORMAL)/2, islandFit, TH(ink,0xFFu), UI_NORMAL);
+    if (saved[0]) { char fit[32]; ui_textFit(fit,sizeof(fit),saved,UI_SMALL,172-(clk[0]?ui_textW(clk,UI_SMALL)+12:0)); ui_text(px+66,37,fit,TH(ink,255),UI_SMALL); }
+    if (clk[0]) ui_text(saved[0]?px + inner - 22 - be_textW(clk, UI_SMALL):px+66, 37, clk, TH(ink,0xFFu), UI_SMALL);
 
     // breadcrumb: where am I, in cream
     if (crumb && crumb[0]) {
         char fit[110];
-        int x = 16 + pillW + 22;
-        ui_textFit(fit, sizeof(fit), crumb, UI_NORMAL, px - 22 - x);
-        ui_shadowText(x, 20, fit, TH(cream,0xFFu), UI_NORMAL);
+        int x = 16+pillW+12;
+        int limit = 840-x-42;
+        if(limit>50) {
+            int size=ui_textW(crumb,UI_NORMAL)>limit?UI_SMALL:UI_NORMAL;
+            const char *tail=crumb;
+            while(ui_textW(tail,size)>limit && strstr(tail," > ")) tail=strstr(tail," > ")+3;
+            int width=ui_textFit(fit,sizeof(fit),tail,size,limit);
+            ui_roundRect(x,16,width+30,42,21,uiSurface());
+            ui_text(x+15,37-ui_lineH(size)/2,fit,C_TEXT,size);
+        }
     }
 }
 
@@ -4269,10 +4694,15 @@ static void drawFooter(const char *footer)
     char info[120];
     if (g_status[0]) snprintf(info, sizeof(info), "%s   NookStop build v%s", g_status, NOOKSTOP_VERSION);
     else             snprintf(info, sizeof(info), "NookStop build v%s", NOOKSTOP_VERSION);
-    const int infoW = be_textW(info, UI_SMALL);
-    const int infoX = UI_W - 16 - 22 - infoW;
-    if (footer && footer[0]) ui_hints(44, 686, footer, infoX - 44 - 24);
-    ui_text(infoX, 678 + (38 - ui_lineH(UI_SMALL)) / 2, info, TH(inkMute,0xFFu), UI_SMALL);
+    // Give the controls priority on busy screens.
+    const int available = UI_W - 44 - 38;
+    const int needed = footer ? hintRun(44,686,footer,false,true) : 0;
+    if (needed + 24 + ui_textW(info,UI_SMALL) > available)
+        snprintf(info,sizeof(info),"v%s",NOOKSTOP_VERSION);
+    const int reserved = ui_textW(info,UI_SMALL)+24;
+    const bool show = needed + reserved <= available;
+    if (footer && *footer) ui_hints(44,686,footer,available-(show ? reserved : 0));
+    if (show) ui_text(UI_W-38-ui_textW(info,UI_SMALL),678+(38-ui_lineH(UI_SMALL))/2,info,TH(inkMute,0xFFu),UI_SMALL);
 }
 
 void ui_beginFrame(const char *crumb, const char *footer)
@@ -4326,7 +4756,7 @@ int   g_lineH[3] = { 0, 0, 0 };
 int   g_cellW[3] = { 0, 0, 0 };
 bool  g_plInit = false;
 int   g_loadBudget = 3;          // icon files decoded per frame, so the screen never stalls
-SDL_Texture *g_spr[192];         // theme sprites (glows, corners, clouds, icons, backdrop)
+SDL_Texture *g_spr[256];         // theme sprites (glows, corners, clouds, icons, backdrop)
 int   g_nSpr = 0;
 
 const int PT[3] = { 16, 22, 32 };
@@ -4555,11 +4985,34 @@ int be_lineH(int size) { return g_lineH[(size < 0 || size > 2) ? 1 : size]; }
 int be_cellW(int size) { return g_cellW[(size < 0 || size > 2) ? 1 : size]; }
 void be_present(void) { SDL_RenderPresent(g_ren); g_loadBudget = 3; }
 
+// Untextured triangles, converted to SDL's vertex layout in fixed-size batches.
+void be_triangles(const float *xy, const uint32_t *rgba, int stride, int count, int cx, int cy, int cw, int ch)
+{
+    if (!g_ren || !xy || !rgba || count < 3) return;
+    static SDL_Vertex batch[3 * 2048];
+    const int cap = (int)(sizeof(batch) / sizeof(batch[0]));
+    const SDL_Rect clip = { cx, cy, cw, ch };
+    SDL_RenderSetClipRect(g_ren, &clip);
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const float *p = (const float *)((const char *)xy + (size_t)stride * i);
+        const uint32_t c = *(const uint32_t *)((const char *)rgba + (size_t)stride * i);
+        SDL_Vertex &v = batch[n++];
+        v.position.x = p[0]; v.position.y = p[1];
+        v.color.r = (c >> 24) & 255; v.color.g = (c >> 16) & 255; v.color.b = (c >> 8) & 255; v.color.a = c & 255;
+        v.tex_coord.x = v.tex_coord.y = 0;
+        if (n == cap) { SDL_RenderGeometry(g_ren, NULL, batch, n, NULL, 0); n = 0; }
+    }
+    if (n) SDL_RenderGeometry(g_ren, NULL, batch, n - n % 3, NULL, 0);
+    SDL_RenderSetClipRect(g_ren, NULL);
+}
+
 // ---- theme sprites ----
 // Pixels are 0xRRGGBBAA packed values, which is exactly SDL_PIXELFORMAT_RGBA8888 on any byte order.
 int be_spriteCreate(const uint32_t *rgba, int w, int h, bool smooth)
 {
-    if (!g_ren || !rgba || w <= 0 || h <= 0 || g_nSpr >= 192) return -1;
+    if (!g_ren || !rgba || w <= 0 || h <= 0 || g_nSpr >= (int)(sizeof(g_spr)/sizeof(g_spr[0]))) return -1;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, smooth ? "1" : "0");     // read when the texture is created
     SDL_Texture *t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STATIC, w, h);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
@@ -4705,6 +5158,10 @@ bool be_icon(uint32_t id, const char *name, int x, int y, int size)
         if (name && name[0]) {
             snprintf(path, sizeof(path), "sdmc:/switch/nookstop/icons/villagers/%s.png", name);
             t = loadIconFile(path);
+            if (!t) {                                     // also accept them straight in icons/
+                snprintf(path, sizeof(path), "sdmc:/switch/nookstop/icons/%s.png", name);
+                t = loadIconFile(path);
+            }
         }
     } else {
         // Support both numeric layouts used by community icon collections.
@@ -4947,9 +5404,8 @@ uint32_t liveSw_tick(void) { return (uint32_t)svcGetSystemTick(); }
 //
 // AES-CTR, SEAD parameter derivation, save-region MurmurHash3 and EncryptedInt
 // transforms are implemented in NookStop's own nookstop_save_crypto.h using
-// published format research and the existing libnx crypto API. The broader
-// save-engine provenance review remains open; retain the historical MIT notice
-// until the remaining code has been audited. See CREDITS.txt.
+// published format research and the existing libnx crypto API. See CREDITS.txt
+// for the documented research references and third-party component notices.
 #include <switch.h>
 #include "nookstop_save_crypto.h"
 #include <sys/stat.h>
@@ -12027,15 +12483,15 @@ static bool backupsOn(void) { return true; }
 static void softenBackupN(char *msg, size_t cap)
 {
     if (backupsOn()) return;
-    static const char *const OLD[3] = { "A backup of your save is made first.", "A backup of main.dat is made first.", "A backup is made first." };
-    static const char *const NEW = "Automatic backups are off, so no copy is made first.";
-    for (int k = 0; k < 3; k++) {
-        char *at = strstr(msg, OLD[k]);
+    static const char *const OLD[] = { "A backup of your save is made first,", "A backup is made first,", "A backup of your save is made first.", "A backup of main.dat is made first.", "A backup is made first." };
+    static const char *const NEW = "Backups are OFF.";
+    for (const char *phrase : OLD) {
+        char *at = strstr(msg, phrase);
         if (!at) continue;
         // Build the new text in a separate string first: writing into msg while reading from it is undefined.
         std::string out(msg, (size_t)(at - msg));
         out += NEW;
-        out += (at + strlen(OLD[k]));
+        out += (at + strlen(phrase));
         snprintf(msg, cap, "%s", out.c_str());
         return;
     }
@@ -12075,12 +12531,22 @@ static void saveCryptProgress(size_t done, size_t total) {
 #endif
     if (g_cryptHook && (done & 0xFFFFu) == 0) g_cryptHook(done, total);
 }
-void CryptACNH(const uint8_t* header, uint8_t* data, size_t dataLen) {
-    if (!header || (!data && dataLen != 0)) return;
+static bool revisionIs30(uint16_t r) { return r >= 31 && r <= 34; }
+static bool supportedHeader(const uint8_t *h)
+{
+    // All callers have read at least the 16-byte version record.
+    return h && revisionIs30(nookstop_save_crypto::readLe16(h + 14));
+}
+static bool matchingHeaders(const uint8_t *a, const uint8_t *b)
+{
+    return supportedHeader(a) && supportedHeader(b) && !memcmp(a, b, 8) && !memcmp(a + 14, b + 14, 2);
+}
+[[nodiscard]] static bool CryptACNH(const uint8_t* header, uint8_t* data, size_t dataLen) {
+    if (!supportedHeader(header) || !data || !dataLen) return false;
     uint8_t key[16], counter[16];
-    if (!nookstop_save_crypto::deriveParam(header, 0, key, sizeof(key))) return;
-    if (!nookstop_save_crypto::deriveParam(header, 2, counter, sizeof(counter))) return;
-    (void)nookstop_save_crypto::cryptCtr(key, counter, data, dataLen, saveCryptProgress);
+    if (!nookstop_save_crypto::deriveParam(header, 0, key, sizeof(key))) return false;
+    if (!nookstop_save_crypto::deriveParam(header, 2, counter, sizeof(counter))) return false;
+    return nookstop_save_crypto::cryptCtr(key, counter, data, dataLen, saveCryptProgress);
 }
 
 static uint32_t Murmur3Hash(const uint8_t* data, size_t len) {
@@ -12164,10 +12630,9 @@ static uint8_t *readFile(const char *path, size_t *outSize)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
+    if (fseek(f,0,SEEK_END)!=0) { fclose(f); return NULL; }
     long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz <= 0) { fclose(f); return NULL; }
+    if (sz <= 0 || fseek(f,0,SEEK_SET)!=0) { fclose(f); return NULL; }
     size_t total = (size_t)sz, done = 0;
     uint8_t *buf = (uint8_t *)malloc(total);
     if (!buf) { fclose(f); return NULL; }
@@ -12216,6 +12681,20 @@ static uint8_t *readMainFileProgress(const char *path, size_t *outSize, float ba
     return buf;
 }
 
+static bool reserveBackupDir(char *out, size_t cap, const char *tag, time_t now)
+{
+    if (!out || !cap || !tag || !*tag || now <= 0 || now == (time_t)-1) return false;
+    if (mkdir(SD_BACKUP_DIR, 0777) != 0 && errno != EEXIST) return false;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        int n = attempt ? snprintf(out, cap, SD_BACKUP_DIR "/before_%s_%lu_%d", tag, (unsigned long)now, attempt)
+                        : snprintf(out, cap, SD_BACKUP_DIR "/before_%s_%lu", tag, (unsigned long)now);
+        if (n < 0 || (size_t)n >= cap) return false;
+        if (mkdir(out, 0777) == 0) return true;
+        if (errno != EEXIST) return false;
+    }
+    return false;
+}
+
 static bool writeFile(const char *path, const uint8_t *buf, size_t sz)
 {
     FILE *f = fopen(path, "wb");
@@ -12255,6 +12734,9 @@ static bool writeLive(const char *path, const uint8_t *buf, size_t sz)
 {
     FILE *f = fopen(path, "r+b");
     if (!f) return false;
+    if (!buf || !sz || fseek(f,0,SEEK_END)!=0 || ftell(f)!=(long)sz || fseek(f,0,SEEK_SET)!=0) {
+        fclose(f); return false;
+    }
     size_t done = 0;
     bool ok = true;
     while (ok && done < sz) {
@@ -12308,7 +12790,7 @@ static const KnownBlock KNOWN_PERSONAL_BLOCKS[] = {
 
 
 // Returns the number of blocks (filled into out) when the file is a known save size and all its known blocks validate,
-// or -1 so the caller scans instead.
+// or -1 for an unknown layout, insufficient space or a failed check.
 static int findRegionsKnown(const uint8_t *buf, size_t sz, Region *out, int maxR)
 {
     const KnownBlock *tab = NULL;
@@ -12328,6 +12810,8 @@ static int findRegions(const uint8_t *buf, size_t sz, Region *out, int maxR)
 {
     int known = findRegionsKnown(buf, sz, out, maxR);
     if (known > 0) return known;
+    // Never accept a partial scan of a damaged file with a known layout.
+    if (sz == LD_MAIN_FILE || sz == LD_PERS_FILE) return 0;
     int n = 0;
     uint32_t pos = 0x100, window = 0x2000;
     while (n < maxR) {
@@ -12415,7 +12899,7 @@ static uint8_t *buildWithValues(const uint8_t *dec, size_t sz, const uint8_t *he
     }
     for (int i = 0; i < n; i++)
         if (dirty[i]) WriteLE32(m + reg[i].off, Murmur3Hash(m + reg[i].off + 4, reg[i].len));
-    CryptACNH(header, m, sz);
+    if (!CryptACNH(header, m, sz)) { free(m); return NULL; }
     return m;
 }
 
@@ -12493,60 +12977,66 @@ static bool fileExists(const char *p)
     return true;
 }
 
-static int cmpBackup(const void *a, const void *b)
+struct BackupType { const char *tag, *label; char kind; };
+static const BackupType backupTypes[] = {
+    {"write","Player edit",'E'}, {"loan","Loan",'L'}, {"villager","Villager",'V'},
+    {"restore","Restore",'R'}, {"friendship","Friendship",'H'}, {"museum","Museum",'M'},
+    {"island map","Island map",'A'}, {"island","Island data",'I'}, {"turnips","Turnips",'T'},
+    {"recycle bin","Recycle bin",'B'}, {"campsite","Campsite",'C'}, {"visitors","Visitors",'S'},
+    {"player house","Player house",'P'}
+};
+static bool parseBackupName(const char *name, Backup &b)
 {
-    unsigned long x = ((const Backup *)a)->ts, y = ((const Backup *)b)->ts;
-    return x < y ? 1 : (x > y ? -1 : 0);   // newest first
+    b.kind = 'F';
+    const char *p = name;
+    if (!strncmp(name,"before_",7)) {
+        p += 7;
+        for (const auto &type : backupTypes) {
+            size_t len = strlen(type.tag);
+            if (!strncmp(p,type.tag,len) && p[len]=='_') {
+                b.kind = type.kind; p += len+1; break;
+            }
+        }
+        if (b.kind=='F') return false;
+    }
+    if (*p<'0' || *p>'9') return false;
+    char *end = NULL;
+    errno = 0;
+    b.ts = strtoul(p,&end,10);
+    if (errno || !b.ts) return false;
+    if (!*end) return true;
+    if (*end!='_' || end[1]<'1' || end[1]>'9') return false;
+    unsigned long suffix = strtoul(end+1,&end,10);
+    return !errno && !*end && suffix < 50;
 }
 
 // Lists backups that contain a personal.dat + header pair, or a main.dat + header pair.
-static int listBackups(Backup *out, int maxN)
+static int listBackups(std::vector<Backup> &out)
 {
+    out.clear();
     DIR *d = opendir(SD_BACKUP_DIR);
     if (!d) return 0;
-    int n = 0;
-
-    auto add = [&](const char *dir, unsigned long ts, char kind, bool isMain) {
-        if (n >= maxN) return;
-        char a[200], b[200];
-        snprintf(a, sizeof(a), "%s/%s", dir, isMain ? "main.dat" : "personal.dat");
-        snprintf(b, sizeof(b), "%s/%s", dir, isMain ? "mainHeader.dat" : "personalHeader.dat");
-        if (!fileExists(a) || !fileExists(b)) return;
-        snprintf(out[n].dir, sizeof(out[n].dir), "%s", dir);
-        out[n].ts = ts;
-        out[n].kind = kind;
-        out[n].isMain = isMain;
-        n++;
-    };
-
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        unsigned long ts = 0;
-        char dir[160];
-        if (sscanf(e->d_name, "before_write_%lu", &ts) == 1) {
-            snprintf(dir, sizeof(dir), "%s/%s", SD_BACKUP_DIR, e->d_name);
-            add(dir, ts, 'E', false);
-        } else if (sscanf(e->d_name, "before_loan_%lu", &ts) == 1) {
-            snprintf(dir, sizeof(dir), "%s/%s", SD_BACKUP_DIR, e->d_name);
-            add(dir, ts, 'L', true);
-        } else if (sscanf(e->d_name, "before_villager_%lu", &ts) == 1) {
-            snprintf(dir, sizeof(dir), "%s/%s", SD_BACKUP_DIR, e->d_name);
-            add(dir, ts, 'V', true);
-        } else if (sscanf(e->d_name, "before_restore_%lu", &ts) == 1) {
-            snprintf(dir, sizeof(dir), "%s/%s", SD_BACKUP_DIR, e->d_name);
-            add(dir, ts, 'R', false);
-            add(dir, ts, 'R', true);
-        } else if (e->d_name[0] && strspn(e->d_name, "0123456789") == strlen(e->d_name)) {
-            ts = strtoul(e->d_name, NULL, 10);
-            snprintf(dir, sizeof(dir), "%s/%s/Villager0", SD_BACKUP_DIR, e->d_name);
-            add(dir, ts, 'F', false);
-            snprintf(dir, sizeof(dir), "%s/%s", SD_BACKUP_DIR, e->d_name);
-            add(dir, ts, 'F', true);
+    while (struct dirent *e = readdir(d)) {
+        Backup b = {};
+        if (!parseBackupName(e->d_name,b)) continue;
+        for (int main = 0; main <= 1; ++main) {
+            if (b.kind!='F' && b.kind!='R' && (b.kind=='E') == bool(main)) continue;
+            int n = snprintf(b.dir,sizeof(b.dir),"%s/%s%s",SD_BACKUP_DIR,e->d_name,
+                             !main && b.kind=='F' ? "/Villager0" : "");
+            if (n < 0 || (size_t)n >= sizeof(b.dir)) continue;
+            b.isMain = main != 0;
+            char a[200], h[200];
+            snprintf(a,sizeof(a),"%s/%s",b.dir,main ? "main.dat" : "personal.dat");
+            snprintf(h,sizeof(h),"%s/%s",b.dir,main ? "mainHeader.dat" : "personalHeader.dat");
+            if (fileExists(a) && fileExists(h)) out.push_back(b);
         }
     }
     closedir(d);
-    qsort(out, n, sizeof(Backup), cmpBackup);
-    return n;
+    std::sort(out.begin(),out.end(),[](const Backup &a, const Backup &b){
+        if (a.ts != b.ts) return a.ts > b.ts;
+        return strcmp(a.dir,b.dir)>0;
+    });
+    return (int)out.size();
 }
 
 // ---------------- user-created dump template ----------------
@@ -12894,6 +13384,7 @@ static LiveTemplate liveCheckTemplate(const char *dir)
     size_t hs = 0;
     uint8_t *h = hasMain ? readFile(p, &hs) : NULL;
     if (!hasMain || !h || hs < 0x300) { free(h); t.code = LD_TEMPLATE_FILES; return t; }
+    if (!supportedHeader(h)) { snprintf(t.extra,sizeof(t.extra),"Unsupported save revision %u",(unsigned)LE16(h+14)); free(h); t.code = LD_TEMPLATE_REV; return t; }
     uint32_t major = LE32(h), minor = LE32(h + 4);
     free(h);
     if (major != 0xA0002u || minor != 0xA0028u) {
@@ -12997,12 +13488,13 @@ static void ldCryptHook(size_t done, size_t total)
 {
     if (g_ldStep && total) g_ldStep(g_ldStepCtx, g_ldLo + (g_ldHi - g_ldLo) * (float)done / (float)total, g_ldWhat);
 }
-static void ldCrypt(const uint8_t *hdr, uint8_t *data, size_t n, float lo, float hi, const char *what)
+[[nodiscard]] static bool ldCrypt(const uint8_t *hdr, uint8_t *data, size_t n, float lo, float hi, const char *what)
 {
     g_ldLo = lo; g_ldHi = hi; g_ldWhat = what;
     g_cryptHook = ldCryptHook;
-    CryptACNH(hdr, data, n);
+    const bool ok = CryptACNH(hdr, data, n);
     g_cryptHook = NULL;
+    return ok;
 }
 
 // Hashes every block, makes a fresh encryption header (the first 0x100 bytes of the data, then new random crypto words) and
@@ -13016,7 +13508,7 @@ static uint8_t *ldSeal(uint8_t *buf, size_t size, const LdRegion *reg, int nReg,
     uint8_t *enc = (uint8_t *)malloc(size);
     if (!enc) return NULL;
     memcpy(enc, buf, size);
-    ldCrypt(hdrOut, enc, size, lo, hi, what);
+    if (!ldCrypt(hdrOut, enc, size, lo, hi, what)) { free(enc); return NULL; }
     return enc;
 }
 
@@ -13039,8 +13531,7 @@ static bool ldWriteVerified(const char *path, const char *hpath, const uint8_t *
     bool ok = wroteData && wroteHeader && b && h && bs == size && hs == 0x300 &&
               memcmp(h, hdr, 0x300) == 0 && memcmp(b, enc, size) == 0;
     if (ok) {
-        ldCrypt(h, b, bs, lo, hi, what);
-        ok = memcmp(b, plain, size) == 0 && ldHashesOk(b, reg, nReg);
+        ok = ldCrypt(h, b, bs, lo, hi, what) && memcmp(b, plain, size) == 0 && ldHashesOk(b, reg, nReg);
     }
     free(b); free(h);
     return ok;
@@ -13197,11 +13688,19 @@ static int liveDump(const LiveMem &m, const LiveInfo &info, const char *tplDir, 
     snprintf(islandDir, sizeof(islandDir), "%s/[%s]%s%s", outRoot, info.dreamId, info.island[0] ? " " : "", info.island);
     char stamp[48];
     snprintf(stamp, sizeof(stamp), "%02d.%02d.%04d @ %02d-%02d", info.day, info.month, info.year, info.hour, info.minute);
-    snprintf(finalDir, sizeof(finalDir), "%s/%s", islandDir, stamp);
-    for (int n = 2; isDirPath(finalDir) && n < 100; n++) snprintf(finalDir, sizeof(finalDir), "%s/%s (%d)", islandDir, stamp, n);
-    snprintf(stage, sizeof(stage), "%s.writing", finalDir);
-    ldRemoveTree(stage);
-    if (!ldMkdirs(stage)) { ldFail(res, LD_WRITE_FAIL, "Could not create the dump folder."); return res->code; }
+    if (!ldMkdirs(islandDir)) { ldFail(res, LD_WRITE_FAIL,"Cannot create the island folder."); return res->code; }
+    bool reserved = false;
+    for (int n=1;n<=99;n++) {
+        if (n==1) snprintf(finalDir,sizeof(finalDir),"%s/%s",islandDir,stamp);
+        else snprintf(finalDir,sizeof(finalDir),"%s/%s (%d)",islandDir,stamp,n);
+        snprintf(stage,sizeof(stage),"%s.writing",finalDir);
+        PathState existing = pathState(finalDir);
+        if (existing==PS_ERROR) break;
+        if (existing!=PS_ABSENT) continue;
+        if (mkdir(stage,0777)==0) { reserved = true; break; }
+        if (errno!=EEXIST) break;
+    }
+    if (!reserved) { ldFail(res,LD_WRITE_FAIL,"Cannot reserve a fresh dump folder. Check the SD card."); return res->code; }
 
 #define LD_FAIL(ecode, emsg) do { ldFail(res, ecode, emsg); ldRemoveTree(stage); free(mb); free(tmain); free(tpers); free(hdrBuf); free(enc); return res->code; } while (0)
     uint8_t *mb = NULL, *tmain = NULL, *tpers = NULL, *hdrBuf = NULL, *enc = NULL;
@@ -13231,7 +13730,7 @@ static int liveDump(const LiveMem &m, const LiveInfo &info, const char *tplDir, 
     tmain = readFile(p1, &ms);
     hdrBuf = readFile(p2, &hs);
     if (!tmain || !hdrBuf || ms != LD_MAIN_FILE || hs < 0x300) LD_FAIL(LD_TEMPLATE_FILES, "main.dat in the template has the wrong size.");
-    ldCrypt(hdrBuf, tmain, ms, 0.04f, 0.14f, "Unlocking the template");
+        if (!ldCrypt(hdrBuf, tmain, ms, 0.04f, 0.14f, "Unlocking the template")) LD_FAIL(LD_TEMPLATE_FILES, "Unsupported or unreadable template header. Make a new template.");
     if (!ldHashesOk(tmain, LD_MAIN_REGIONS, 19)) LD_FAIL(LD_TEMPLATE_FILES, "The template is not a 3.0 save (its hashes do not match).");
     free(hdrBuf); hdrBuf = NULL;
     mb = tmain; tmain = NULL;                                   // we edit this copy in place
@@ -13278,7 +13777,7 @@ static int liveDump(const LiveMem &m, const LiveInfo &info, const char *tplDir, 
         tpers = readFile(p1, &ps);
         hdrBuf = readFile(p2, &hs);
         if (!tpers || !hdrBuf || ps != LD_PERS_FILE || hs < 0x300) LD_FAIL(LD_TEMPLATE_FILES, "personal.dat in the template has the wrong size.");
-        ldCrypt(hdrBuf, tpers, ps, base, base + span * 0.2f, what);
+        if (!ldCrypt(hdrBuf, tpers, ps, base, base + span * 0.2f, what)) LD_FAIL(LD_TEMPLATE_FILES, "Unsupported or unreadable template header. Make a new template.");
         free(hdrBuf); hdrBuf = NULL;
         uint8_t net[LD_NETPROFILE_LEN], ids[LD_PROFILEIDS_LEN];                   // your account's profile data, from the template
         memcpy(net, tpers + LD_NETPROFILE_OFF, sizeof(net));
@@ -13368,10 +13867,8 @@ static long lrFileSize(const char *p)
 {
     FILE *f = fopen(p, "rb");
     if (!f) return -1;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fclose(f);
-    return n;
+    long n = fseek(f,0,SEEK_END)==0 ? ftell(f) : -1;
+    return fclose(f)==0 ? n : -1;
 }
 
 static bool lrEndsWith(const char *s, const char *tail)
@@ -13435,14 +13932,20 @@ static void lrCollect(const char *base, const char *rel, LrList *L, int depth = 
     char dir[800];
     if (rel[0]) snprintf(dir, sizeof(dir), "%s/%s", base, rel); else snprintf(dir, sizeof(dir), "%s", base);
     DIR *d = opendir(dir);
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
+    if (!d) { L->overflow=true; return; }
+    for (;;) {
+        errno=0;
+        struct dirent *e = readdir(d);
+        if (!e) { if (errno) L->overflow=true; break; }
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        char r[460], full[700];
+        char r[460], full[800];
         if (rel[0]) snprintf(r, sizeof(r), "%s/%s", rel, e->d_name); else snprintf(r, sizeof(r), "%s", e->d_name);
-        snprintf(full, sizeof(full), "%s/%s", base, r);
-        if (isDirPath(full)) { lrCollect(base, r, L, depth + 1); continue; }
+        if (strlen(r)>=sizeof(L->rel[0])) { L->overflow=true; break; }
+        const int written = snprintf(full, sizeof(full), "%s/%s", base, r);
+        if (written < 0 || (size_t)written >= sizeof(full)) { L->overflow=true; break; }
+        const PathState state=pathState(full);
+        if (state==PS_ERROR || state==PS_ABSENT) { L->overflow=true; break; }
+        if (state==PS_DIR) { lrCollect(base, r, L, depth + 1); continue; }
         if (strlen(r) >= sizeof(L->rel[0]) || L->n >= LR_MAX_FILES) { L->overflow = true; continue; }
         snprintf(L->rel[L->n++], sizeof(L->rel[0]), "%s", r);
     }
@@ -13463,12 +13966,18 @@ static LiveRestoreCheck liveRestoreCheck(const char *dump)
         snprintf(q, sizeof(q), "%s/Villager%d/personalHeader.dat", dump, i);
         C.dumpHas[i] = lrFileSize(p) == (long)LD_PERS_FILE && lrFileSize(q) == 0x300;
         if (C.dumpHas[i]) C.nDump++;
+        if (!C.dumpHas[i] && (pathState(p)!=PS_ABSENT || pathState(q)!=PS_ABSENT)) {
+            C.code = LR_BAD_FILES;
+            snprintf(C.extra, sizeof(C.extra), "Player %d has a missing or wrong-size file in the dump.", i + 1);
+            return C;
+        }
         snprintf(p, sizeof(p), "%s/Villager%d/personal.dat", SAVE_ROOT, i);
         snprintf(q, sizeof(q), "%s/Villager%d/personalHeader.dat", SAVE_ROOT, i);
-        C.saveHas[i] = fileExists(p) && fileExists(q);
+        C.saveHas[i] = lrFileSize(p)==(long)LD_PERS_FILE && lrFileSize(q)==0x300;
         if (C.saveHas[i]) C.nSave++;
     }
     if (C.nDump == 0) { C.code = LR_NOT_DUMP; snprintf(C.extra, sizeof(C.extra), "the dump has no player"); return C; }
+    if (lrFileSize(MAIN_DAT)!=(long)LD_MAIN_FILE || lrFileSize(MAIN_HDR)!=0x300) { C.code=LR_NO_SAVE; return C; }
     // your save and the dump must be the same save version
     uint8_t dh[16], sh[16];
     snprintf(p, sizeof(p), "%s/mainHeader.dat", dump);
@@ -13481,17 +13990,36 @@ static LiveRestoreCheck liveRestoreCheck(const char *dump)
     if (f) fclose(f);
     if (!b) { C.code = LR_NO_SAVE; return C; }
     if (!a) { C.code = LR_NOT_DUMP; return C; }
-    if (LE32(dh) != LE32(sh) || LE32(dh + 4) != LE32(sh + 4)) {
+    if (!matchingHeaders(dh, sh)) {
         C.code = LR_BAD_REV;
-        snprintf(C.extra, sizeof(C.extra), "dump 0x%X/0x%X, your save 0x%X/0x%X", (unsigned)LE32(dh), (unsigned)LE32(dh + 4), (unsigned)LE32(sh), (unsigned)LE32(sh + 4));
+        snprintf(C.extra, sizeof(C.extra), "dump revision %u, live revision %u. Both must match and be supported", (unsigned)LE16(dh + 14), (unsigned)LE16(sh + 14));
         return C;
     }
     for (int i = 0; i < 8; i++) {
         if (C.dumpHas[i] && !C.saveHas[i]) { C.code = LR_SLOT_MISSING; snprintf(C.extra, sizeof(C.extra), "Villager%d", i); return C; }
+        if (C.dumpHas[i]) {
+            uint8_t dp[16], sp[16];
+            snprintf(p, sizeof(p), "%s/Villager%d/personalHeader.dat", dump, i);
+            snprintf(q, sizeof(q), "%s/Villager%d/personalHeader.dat", SAVE_ROOT, i);
+            FILE *df = fopen(p, "rb"), *sf = fopen(q, "rb");
+            const bool valid = df && sf && fread(dp,1,16,df)==16 && fread(sp,1,16,sf)==16 &&
+                               matchingHeaders(dp, sp) && LE16(dp+14) == LE16(dh+14);
+            if (df) fclose(df);
+            if (sf) fclose(sf);
+            if (!valid) {
+                C.code = LR_BAD_FILES;
+                snprintf(C.extra, sizeof(C.extra), "Player %d has an unreadable or incompatible save header.", i+1);
+                return C;
+            }
+        }
         if (C.saveHas[i] && !C.dumpHas[i]) C.saveOnly++;
     }
     LrList *L = (LrList *)malloc(sizeof(LrList));
-    if (L) { L->n = 0; L->overflow = false; lrCollect(dump, "", L); C.files = L->n; free(L); }
+    if (!L) { C.code=LR_MEMORY; return C; }
+    L->n=0; L->overflow=false; lrCollect(dump,"",L);
+    const bool complete = !L->overflow && L->n>0;
+    C.files=L->n; free(L);
+    if (!complete) { C.code=LR_BAD_FILES; snprintf(C.extra,sizeof(C.extra),"Could not list every file in the dump."); return C; }
     C.code = LR_OK;
     return C;
 }
@@ -13509,8 +14037,7 @@ static bool lrDeepCheck(const char *file, const char *hfile, size_t size, const 
     uint8_t *h = readFile(hfile, &hn);
     bool ok = d && h && n == size && hn >= 0x300;
     if (ok) {
-        ldCrypt(h, d, n, lo, hi, what);
-        ok = ldHashesOk(d, reg, nReg);
+        ok = ldCrypt(h, d, n, lo, hi, what) && ldHashesOk(d, reg, nReg);
     }
     free(d); free(h);
     return ok;
@@ -13582,12 +14109,9 @@ static int liveRestore(const char *dump, LiveStepFn step, void *ctx, LiveRestore
         done++;
     }
 
-    // ---- 2. a full copy of your current save (only when Automatic backups is ON in Settings) ----
-    // With automatic backups off there is NO copy, so a failed write below cannot be put back: see the failure path.
-    const bool haveBackup = backupsOn();
-    char bk[200];
-    bk[0] = 0;
-    if (haveBackup) {
+    // Full restores require a verified rollback copy, even if routine edit backups are off.
+    char bk[200] = {};
+    {
         lrStep(0.27f, "Copying your current save");
         // The backup folder must exist and be a folder before anything is named or copied. mkdir() failing is fine only when it
         // failed because the folder is already there AND that item is a folder. Anything else stops the restore here.
@@ -13630,23 +14154,26 @@ static int liveRestore(const char *dump, LiveStepFn step, void *ctx, LiveRestore
             LR_STOP(LR_BACKUP_FAIL, why);
         }
         snprintf(R->backupDir, sizeof(R->backupDir), "%s", bk);
-    } else {
-        lrStep(0.27f, "Automatic backups are off: no safety copy");
     }
 
     // ---- 3. write every file, each one read back ----
     bool ok = true;
     char why[160] = "";
-    // Attempt every target file independently. If any one fails, the rollback below
-    // restores every touched path, including files written after the first failure.
-    for (int i = 0; i < L->n; i++) {
+    // Once a copy fails, leave every remaining file untouched.
+    for (int i = 0; ok && i < L->n; i++) {
         float p = 0.30f + 0.62f * (float)i / (float)L->n;
         char what[256];
         snprintf(what, sizeof(what), "Writing %s", L->rel[i]);
         lrStep(p, what);
         snprintf(a, sizeof(a), "%s/%s", dump, L->rel[i]);
         snprintf(b, sizeof(b), "%s/%s", SAVE_ROOT, L->rel[i]);
-        created[i] = !fileExists(b);
+        const PathState target = pathState(b);
+        if (target != PS_ABSENT && target != PS_FILE) {
+            snprintf(why,sizeof(why),"Could not check %s.",L->rel[i]);
+            ok = false;
+            break;
+        }
+        created[i] = target == PS_ABSENT;
         touched[i] = true;
         lrParentDir(b);
         if (!lrCopyChecked(a, b)) {
@@ -13669,25 +14196,16 @@ static int liveRestore(const char *dump, LiveStepFn step, void *ctx, LiveRestore
     }
 
     // ---- 4. something went wrong: put every touched file back ----
-    if (!haveBackup) {
-        // Automatic backups were off: there is no copy to put back. Nothing is committed here, and the failure is reported as
-        // a failed rollback so that the user is told not to start the game.
-        R->code = LR_ROLLBACK_FAIL;
-        snprintf(R->extra, sizeof(R->extra), "%s", why);
-        g_lrStep = NULL; g_ldStep = NULL;
-        free(created); free(touched); free(L);
-        return R->code;
-    }
     lrStep(0.95f, "Putting your save back");
     bool back = true;
     for (int i = 0; i < L->n; i++) {
         if (!touched[i]) continue;
         snprintf(a, sizeof(a), "%s/%s", bk, L->rel[i]);
         snprintf(b, sizeof(b), "%s/%s", SAVE_ROOT, L->rel[i]);
-        if (created[i]) { remove(b); if (fileExists(b)) back = false; }
+        if (created[i]) { remove(b); if (pathState(b) != PS_ABSENT) back = false; }
         else if (!lrCopyChecked(a, b)) back = false;
     }
-    if (R_FAILED(fsdevCommitDevice("save"))) back = false;
+    if (back && R_FAILED(fsdevCommitDevice("save"))) back = false;
     R->code = back ? LR_WRITE_FAIL : LR_ROLLBACK_FAIL;
     snprintf(R->extra, sizeof(R->extra), "%s", why);
     g_lrStep = NULL; g_ldStep = NULL;
@@ -13860,7 +14378,11 @@ static bool loadMain(uint8_t **raw, uint8_t **dec, uint8_t **hdr, size_t *mSz, s
     if (!guiActive()) consoleUpdate(NULL);
     time_t t0 = time(NULL);
     g_cryptProgress = guiActive();
-    CryptACNH(*hdr, *dec, *mSz);
+    if (!CryptACNH(*hdr, *dec, *mSz)) {
+        g_cryptProgress = false;
+        free(*dec); *dec = NULL; free(*raw); *raw = NULL; free(*hdr); *hdr = NULL;
+        return false;
+    }
 #ifdef NOOKSTOP_GUI
     if (guiActive()) loadProgress(*mSz, *mSz);
 #endif
@@ -13903,9 +14425,7 @@ static int writeLoan(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz,
     if (backupsOn()) {
         printf("Backing up main.dat (10 MB)...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_loan_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "loan", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/main.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/mainHeader.dat", dirOut);
@@ -13929,7 +14449,7 @@ static int writeLoan(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz,
     memcpy(mod, dec, mSz);
     setValue(mod, LOAN_OFF, target);
     WriteLE32(mod + blk.off, Murmur3Hash(mod + blk.off + 4, blk.len));
-    CryptACNH(header, mod, mSz);
+    if (!CryptACNH(header, mod, mSz)) { free(mod); return 3; }
 
     printf("Writing...\n");
     consoleUpdate(NULL);
@@ -13940,8 +14460,8 @@ static int writeLoan(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz,
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(MAIN_DAT, &vSz);
-        if (back && vSz == mSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == mSz && CryptACNH(header, back, vSz)) {
+
             good = Murmur3Hash(back + blk.off + 4, blk.len) == LE32(back + blk.off) &&
                    getValue(back, LOAN_OFF) == target &&
                    CalcChecksum(LE32(back + LOAN_OFF)) == back[LOAN_OFF + 7];
@@ -14279,9 +14799,7 @@ static int writePockets(const uint8_t *rawOrig, const uint8_t *dec, size_t pSz,
     if (backupsOn()) {
         printf("Backing up the original files...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_write_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "write", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/personal.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/personalHeader.dat", dirOut);
@@ -14299,7 +14817,7 @@ static int writePockets(const uint8_t *rawOrig, const uint8_t *dec, size_t pSz,
         if (chg[i]) memcpy(mod + pocketAddr(i), newSlots[i], 8);
     for (int k = 0; k < n; k++)
         if (dirty[k]) WriteLE32(mod + reg[k].off, Murmur3Hash(mod + reg[k].off + 4, reg[k].len));
-    CryptACNH(header, mod, pSz);
+    if (!CryptACNH(header, mod, pSz)) { free(mod); return 3; }
 
     printf("Writing...\n");
     consoleUpdate(NULL);
@@ -14310,8 +14828,8 @@ static int writePockets(const uint8_t *rawOrig, const uint8_t *dec, size_t pSz,
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(PERSONAL, &vSz);
-        if (back && vSz == pSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == pSz && CryptACNH(header, back, vSz)) {
+
             Region r2[32];
             int m2 = findRegions(back, vSz, r2, 32);
             good = m2 == n;
@@ -14446,7 +14964,7 @@ static int runPockets(void)
     AutoFree<uint8_t> freeDec(dec);
     if (!dec) return finish("Out of memory.");
     memcpy(dec, raw, pSz);
-    CryptACNH(hdr, dec, pSz);
+    if (pSz != LD_PERS_FILE || !CryptACNH(hdr, dec, pSz)) return finish("Unsupported player save. Check the game version in Settings > About. Nothing was changed.");
 
     printf("Checking your save (a few seconds)...\n");
     consoleUpdate(NULL);
@@ -14577,28 +15095,23 @@ static int doRestore(const Backup &b)
     if (bpSz != lpSz || bhSz != lhSz || bhSz < 0x300)
         return finish("Backup does not match the save. Nothing was changed.");
 
+    if (!matchingHeaders(bh, lh) || bpSz != (b.isMain ? LD_MAIN_FILE : LD_PERS_FILE))
+        return finish("Backup and live save must use the same supported revision. Nothing was changed.");
     // Is the backup itself healthy? Decrypt a copy and check its hashes.
     uint8_t *chk = (uint8_t *)malloc(bpSz);
     if (!chk) return finish("Out of memory. Nothing was changed.");
     memcpy(chk, bp, bpSz);
-    CryptACNH(bh, chk, bpSz);
-    bool healthy;
-    if (b.isMain) {
-        Region blk;
-        healthy = locateLoanBlock(chk, bpSz, &blk) == 0;
-    } else {
-        Region r[32];
-        int rn = findRegions(chk, bpSz, r, 32);
-        healthy = rn >= 1 && allHashesValid(chk, r, rn);
-    }
+    Region checked[32];
+    const bool healthy = CryptACNH(bh, chk, bpSz) &&
+                         findRegionsKnown(chk, bpSz, checked, 32) == (b.isMain ? 19 : 2);
     free(chk);
+
     if (!healthy) return finish("That backup looks damaged. Nothing was changed.");
 
     // Safety copy of what is in the save right now.
-    mkdir(SD_BACKUP_DIR, 0777);
+
     char dir[96], p1[200], p2[200];
-    snprintf(dir, sizeof(dir), SD_BACKUP_DIR "/before_restore_%lu", (unsigned long)time(NULL));
-    mkdir(dir, 0777);
+    if (!reserveBackupDir(dir, sizeof(dir), "restore", time(NULL))) return finish("Could not reserve a fresh backup folder. Check the SD card. Nothing was changed.");
     snprintf(p1, sizeof(p1), "%s/%s", dir, f1);
     snprintf(p2, sizeof(p2), "%s/%s", dir, f2);
     const bool safetyMainWritten = writeFile(p1, lp, lpSz);
@@ -14646,8 +15159,9 @@ static int restoreGui(const Backup *list, int n);           // the graphical bac
 
 static int runRestore(void)
 {
-    static Backup list[64];
-    int n = listBackups(list, 64);
+    std::vector<Backup> entries;
+    int n = listBackups(entries);
+    const Backup *list = entries.data();
     if (n == 0) return finish("No backups found in sdmc:/acnh_backup/.");
 #ifdef NOOKSTOP_GUI
     if (guiActive()) return restoreGui(list, n);
@@ -14680,7 +15194,7 @@ static int runValueEditor(void);
 #ifdef NOOKSTOP_GUI
 // ================= graphical interface =================
 enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_A = 16, K_B = 32, K_X = 64, K_Y = 128,
-       K_PLUS = 256, K_L = 512, K_R = 1024, K_ZL = 2048, K_ZR = 4096 };
+       K_PLUS = 256, K_L = 512, K_R = 1024, K_ZL = 2048, K_ZR = 4096, K_MINUS = 8192 };
 
 static int g_hold[4];
 static void pollTouch(void);
@@ -14719,6 +15233,7 @@ static uint32_t uiKeys(void)
     if (d & HidNpadButton_R)     k |= K_R;
     if (d & HidNpadButton_ZL)    k |= K_ZL;
     if (d & HidNpadButton_ZR)    k |= K_ZR;
+    if (d & HidNpadButton_Minus) k |= K_MINUS;
     pollTouch();
     return k;
 }
@@ -14730,6 +15245,9 @@ static bool g_touchInit = false, g_touching = false, g_touchMoved = false;
 static int g_tStartX = 0, g_tStartY = 0, g_tX = 0, g_tY = 0, g_tFrames = 0;
 static bool g_tapNow = false;
 static int g_tapX = 0, g_tapY = 0, g_tapFrames = 0;     // g_tapFrames: how long the finger stayed down
+static bool g_multiTouch=false;
+static int g_scrollAccum=0;
+static bool g_swipeUsed=false;
 static int g_dragDY = 0;                     // how far the finger moved up/down since the last frame
 
 static void pollTouch(void)
@@ -14747,7 +15265,7 @@ static void pollTouch(void)
     }
     if (down) {
         if (!g_touching) {
-            g_touching = true; g_touchMoved = false; g_tFrames = 0;
+            g_touching = true; g_touchMoved = false; g_tFrames = 0; g_multiTouch=false; g_scrollAccum=0; g_swipeUsed=false;
             g_tStartX = g_tX = x; g_tStartY = g_tY = y;
         } else {
             g_dragDY = y - g_tY;
@@ -14757,9 +15275,10 @@ static void pollTouch(void)
             if (dy < 0) dy = -dy;
             if (dx > 24 || dy > 24) g_touchMoved = true;
         }
+        if (ts.count > 1) { g_touchMoved=true; g_multiTouch=true; } // pinch/twist must not become a tap on release
     } else if (g_touching) {
         g_touching = false;
-        if (!g_touchMoved && g_tFrames < 45) { g_tapNow = true; g_tapX = g_tStartX; g_tapY = g_tStartY; g_tapFrames = g_tFrames; }
+        if (!g_touchMoved && !g_multiTouch && g_tFrames < 45 && g_tStartX>=0 && g_tStartX<UI_W && g_tStartY>=0 && g_tStartY<UI_H) { g_tapNow = true; g_tapX = g_tStartX; g_tapY = g_tStartY; g_tapFrames = g_tFrames; }
     }
 }
 
@@ -14786,33 +15305,32 @@ static bool tapShortIn(int x, int y, int w, int h) { return tapIn(x, y, w, h) &&
 // ---- swipe scrolling and scrollbars, shared by every list that can overflow ----
 static int dragSteps(int pitch)          // whole rows the finger has moved this frame; positive = further down the list
 {
-    static int acc = 0;
-    if (!g_touching) { acc = 0; return 0; }
+    if (!g_touching || g_multiTouch || pitch<=0) { g_scrollAccum=0; return 0; }
     if (!g_touchMoved) return 0;
-    acc -= g_dragDY;                     // swiping up moves down the list
-    const int steps = acc / pitch;
-    acc -= steps * pitch;
+    g_scrollAccum -= g_dragDY;
+    const int steps = g_scrollAccum / pitch;
+    g_scrollAccum -= steps * pitch;
     return steps;
 }
-static bool touchScroll(int &sel, int &top, int n, int vis, int pitch)    // true if the selection moved
+static bool touchScroll(int &sel, int &top, int n, int vis, int pitch, int x, int y, int w)    // true if the selection moved
 {
+    if (!g_touching || g_tStartX<x || g_tStartX>=x+w || g_tStartY<y || g_tStartY>=y+vis*pitch) return false;
     const int steps = dragSteps(pitch);
     if (!steps || n <= vis) return false;
-    const int old = sel;
+    const int old = sel, oldTop=top;
     top += steps;
     if (top > n - vis) top = n - vis;
     if (top < 0) top = 0;
     if (sel < top) sel = top;
     if (sel >= top + vis) sel = top + vis - 1;
-    return sel != old;
+    return sel != old || top != oldTop;
 }
 static int swipePage(void)               // one page per swipe: +1 next, -1 previous
 {
-    static bool used = false;
-    if (!g_touching) { used = false; return 0; }
+    if (!g_touching || g_multiTouch || g_tStartY<128 || g_tStartY>=490) return 0;
     const int dy = g_tY - g_tStartY;
-    if (used || (dy > -90 && dy < 90)) return 0;
-    used = true;
+    if (g_swipeUsed || (dy > -90 && dy < 90)) return 0;
+    g_swipeUsed = true;
     return dy < 0 ? 1 : -1;
 }
 static void scrollBar(int x, int y, int h, int top, int vis, int n, bool label = true)
@@ -14824,14 +15342,19 @@ static void scrollBar(int x, int y, int h, int top, int vis, int n, bool label =
     if (top < 0) top = 0;
     ui_roundRect(x, y, 10, h, 5, C_PANEL2);
     ui_roundRect(x, y + (h - th) * top / (n - vis), 10, th, 5, C_ACCENT);
-    if (label && top < n - vis) ui_text(x - 14, y + h + 2, "More", C_DIM, UI_SMALL);
+    if (label && top<n-vis && y+h+24<=676) {
+        int tx=x-20;
+        if(tx+58>UI_W) tx=UI_W-58;
+        ui_roundRect(tx,y+h+2,58,22,11,uiSurface());
+        ui_text(tx+(58-ui_textW("More",UI_SMALL))/2,y+h+13-ui_lineH(UI_SMALL)/2,"More",C_TEXT,UI_SMALL);
+    }
 }
 
 // ---- on-screen buttons ----
 #define BACK_X 840
-#define BACK_Y 12
+#define BACK_Y 16
 #define BACK_W 150
-#define BACK_H 40
+#define BACK_H 42
 
 // Buttons and the Back pill are drawn by the theme (ui_theme.cpp): the look lives there, not here.
 static void drawButton(int x, int y, int w, int h, const char *label, uint32_t bg, uint32_t fg, int size)
@@ -14841,7 +15364,8 @@ static void drawButton(int x, int y, int w, int h, const char *label, uint32_t b
 
 static void drawBackButton(const char *label)
 {
-    ui_button(BACK_X, BACK_Y, BACK_W, BACK_H, label, C_PANEL2, C_TEXT, UI_NORMAL);
+    ui_button(BACK_X,BACK_Y,BACK_W,BACK_H,label,C_PANEL2,C_TEXT,UI_NORMAL);
+    if (!strcmp(label,"Back")) ui_text(BACK_X+15,BACK_Y+(BACK_H-ui_lineH(UI_NORMAL))/2,"<",C_ACCENT,UI_NORMAL);
 }
 
 static bool backTapped(void) { return tapIn(BACK_X, BACK_Y, BACK_W, BACK_H); }
@@ -14915,10 +15439,11 @@ static void drawModal(const char *title, const char *text, const char *footer, i
 {
     if (tone < 0) tone = toneOfText(title, text);
     ui_beginFrame("", footer);
-    ui_dim(60);                                       // the island scene steps back behind the dialog
+    ui_dim(112);                                       // the island scene steps back behind the dialog
     int w = MODAL_W, h = MODAL_H, x = (UI_W - w) / 2, y = MODAL_Y;
     ui_creamCard(x, y, w, h, title, tone == UI_TONE_ERR ? TH(inkAlt,0xFFu) : tone == UI_TONE_WARN ? TH(alt,0xFFu) : TH(olive,0xFFu));
-    ui_typeBox(x + 40, y + 58, w - 80, text, TH(ink,0xFFu), UI_NORMAL, 10);
+    ui_toneBadge(x+48,y+34,36,tone);
+    ui_textBox(x+40,y+58,w-80,text,TH(ink,255),UI_NORMAL,std::min(10,(MODAL_BY-(y+58)-38)/ui_lineH(UI_NORMAL)));
     if (small && small[0]) {                           // e.g. the backup folder: quiet, one line
         char fit[200];
         ui_textFit(fit, sizeof(fit), small, UI_SMALL, w - 80);
@@ -15086,7 +15611,7 @@ static void drawSavedCard(const char *title, const char *body, const char *backu
 
     int ly = y + 200;
     bool noCopy = false;
-    for (const char *p = body; p && *p && ly < by - 82; ) {
+    for (const char *p = body; p && *p && ly + 2*ui_lineH(UI_NORMAL)+12 <= by - 48; ) {
         const char *nl = strchr(p, '\n');
         const int len = nl ? (int)(nl - p) : (int)strlen(p);
         char line[220];
@@ -15100,13 +15625,14 @@ static void drawSavedCard(const char *title, const char *body, const char *backu
             *colon = 0; *arrow = 0;
             const char *was = colon + 1; while (*was == ' ') was++;
             ui_roundRect(x + 60, ly, w - 120, 38, 19, SAND);
-            ui_text(x + 84, ly + 8, l, BROWN, UI_NORMAL);
-            const char *now = arrow + 4;
-            const int nx = x + w - 84 - ui_textW(now, UI_NORMAL);
-            ui_text(nx, ly + 8, now, LEAF, UI_NORMAL);
-            const int ax = nx - 24 - ui_textW("->", UI_NORMAL);
-            ui_text(ax, ly + 8, "->", SOFT, UI_NORMAL);
-            ui_text(ax - 24 - ui_textW(was, UI_NORMAL), ly + 8, was, SOFT, UI_NORMAL);
+            char label[100], oldFit[64], newFit[64];
+            ui_textFit(label,sizeof(label),l,UI_SMALL,172);
+            ui_textFit(oldFit,sizeof(oldFit),was,UI_SMALL,158);
+            ui_textFit(newFit,sizeof(newFit),arrow+4,UI_SMALL,158);
+            ui_text(x+78,ly+9,label,BROWN,UI_SMALL);
+            ui_text(x+256,ly+9,oldFit,SOFT,UI_SMALL);
+            ui_text(x+420,ly+9,"->",SOFT,UI_SMALL);
+            ui_text(x+w-78-ui_textW(newFit,UI_SMALL),ly+9,newFit,LEAF,UI_SMALL);
             ly += 42;
         } else if (ui_textW(l, UI_NORMAL) <= w - 60) {
             centre(ly + 6, l, BROWN, UI_NORMAL);
@@ -15141,20 +15667,26 @@ static void uiMessage(const char *title, const char *text)
     }
 }
 
-static bool uiConfirmEx(const char *title, const char *text, const char *yes, const char *no)
+static bool uiConfirmEx(const char *title, const char *text, const char *yes, const char *no, bool defaultNo = false)
 {
     const int by = MODAL_BY;
     char foot[96];
     snprintf(foot, sizeof(foot), "D-pad / stick: choose   A: select   B: %s", no);
-    int focus = 0;                                     // 0 = first button, 1 = second; the D-pad and stick move it
+    std::string adjusted;
+    if (!backupsOn() && strstr(text, "A backup")) {
+        adjusted = text;
+        softenBackupN(&adjusted[0], adjusted.size()+1);
+        text = adjusted.c_str();
+    }
+    int focus = defaultNo ? 1 : 0;
     drawModal(title, text, foot, 1, yes, no, UI_TONE_INFO, NULL, focus);
     while (appletMainLoop()) {
         uint32_t k = uiKeys();
+        if (k & (K_B | K_PLUS)) return false;
         if (k & (K_LEFT | K_RIGHT | K_UP | K_DOWN)) focus = 1 - focus;
         if (tapIn(UI_W / 2 - 250, by, 220, 52)) return true;
         if (tapIn(UI_W / 2 + 30, by, 220, 52)) return false;
         if (k & K_A) return focus == 0;
-        if (k & (K_B | K_PLUS)) return false;
         drawModal(title, text, foot, 1, yes, no, UI_TONE_INFO, NULL, focus);
     }
     return false;
@@ -15167,10 +15699,11 @@ static bool uiConfirm(const char *title, const char *text) { return uiConfirmEx(
 static void drawModalN(const char *title, const char *text, const char *footer, int n, const char *const *labels, int focus)
 {
     ui_beginFrame("", footer);
-    ui_dim(60);
+    ui_dim(112);
     int w = MODAL_W, h = MODAL_H, x = (UI_W - w) / 2, y = MODAL_Y;
     ui_creamCard(x, y, w, h, title, TH(olive,0xFFu));
-    ui_typeBox(x + 40, y + 58, w - 80, text, TH(ink,0xFFu), UI_NORMAL, 10);
+    ui_toneBadge(x+48,y+34,36,UI_TONE_INFO);
+    ui_textBox(x+40,y+58,w-80,text,TH(ink,255),UI_NORMAL,std::min(10,(MODAL_BY-(y+58)-38)/ui_lineH(UI_NORMAL)));
     const int gap = 16, bw = (w - 56 - gap * (n - 1)) / n;
     for (int i = 0; i < n; i++) {
         int bx = x + 28 + i * (bw + gap);
@@ -15183,20 +15716,19 @@ static void drawModalN(const char *title, const char *text, const char *footer, 
 
 static int uiChooseN(const char *title, const char *text, int n, const char *const *labels)
 {
-    if (n < 2) n = 2;
-    if (n > 4) n = 4;
+    if (!labels || n < 2 || n > 4) return -1;
     const int w = MODAL_W, gap = 16, bw = (w - 56 - gap * (n - 1)) / n, x0 = (UI_W - w) / 2 + 28;
     const char *foot = "D-pad / stick: choose   A: select   B: cancel";
     int focus = 0;
     drawModalN(title, text, foot, n, labels, focus);
     while (appletMainLoop()) {
         uint32_t k = uiKeys();
+        if (k & (K_B | K_PLUS)) return -1;
         if (k & K_LEFT)  focus = (focus + n - 1) % n;
         if (k & K_RIGHT) focus = (focus + 1) % n;
         for (int i = 0; i < n; i++)
             if (tapIn(x0 + i * (bw + gap), MODAL_BY, bw, 52)) return i == n - 1 ? -1 : i;
         if (k & K_A) return focus == n - 1 ? -1 : focus;
-        if (k & (K_B | K_PLUS)) return -1;
         drawModalN(title, text, foot, n, labels, focus);
     }
     return -1;
@@ -15273,8 +15805,10 @@ static void drawKeyboard(const char *title, const char *buf, int r, int c, bool 
     ui_panel(px, py, pw, ph, title);
     ui_roundRect(px + 28, py + 56, pw - 56, 56, 16, TH(well,0xC8u));                // text field
     ui_roundOutline(px + 28, py + 56, pw - 56, 56, 16, C_LINE, 2);
-    char shown[48];
-    snprintf(shown, sizeof(shown), "%s%s", buf, ((ui_frameCount() / 24) & 1) ? " " : "_");      // blinking cursor
+    std::string visible=std::string(buf)+(((ui_frameCount()/24)&1)?" ":"_");
+    const char *tail=visible.c_str();
+    while (*tail && ui_textW(tail,UI_LARGE)>pw-216) { ++tail; while(((unsigned char)*tail&0xc0)==0x80) ++tail; }
+    char shown[160]; ui_textFit(shown,sizeof(shown),tail,UI_LARGE,pw-216);      // blinking cursor
     ui_text(px + 44, py + 66, shown, C_TEXT, UI_LARGE);
     drawButton(px + pw - 28 - 120, py + 60, 110, 48, lower ? "abc" : "ABC", C_PANEL, C_ACCENT, UI_NORMAL);
     for (int rr = 0; rr < 4; rr++)
@@ -15329,6 +15863,12 @@ static bool kbPress(int r, int c, char *buf, size_t *len, size_t cap, bool lower
 // `lower` chooses the starting letter case; the abc/ABC button (or L) switches it.
 static bool uiKeyboard(const char *title, char *buf, size_t cap, bool lower = false)
 {
+    if (!buf || !cap) return false;
+    char *destination=buf;
+    std::vector<char> draft(cap,0);
+    snprintf(draft.data(),cap,"%s",destination);
+    buf=draft.data();
+    auto accept=[&](){ memcpy(destination,buf,strlen(buf)+1); return true; };
     int r = 1, c = 0;
     size_t len = strlen(buf);
     drawKeyboard(title, buf, r, c, lower);
@@ -15345,22 +15885,22 @@ static bool uiKeyboard(const char *title, char *buf, size_t cap, bool lower = fa
             if (c >= (r < 4 ? 10 : 4)) c = (r < 4 ? 10 : 4) - 1;
         }
         if ((k & K_B) || backTapped()) return false;
-        if (k & K_PLUS) return true;
+        if (k & K_PLUS) return accept();
         if ((k & K_L) || tapIn(150 + 980 - 28 - 120, 96 + 60, 110, 48)) lower = !lower;
         if (k & K_X) { if (len) buf[--len] = 0; }
         if ((k & K_Y) && len + 1 < cap) { buf[len++] = ' '; buf[len] = 0; }
-        if ((k & K_A) && kbPress(r, c, buf, &len, cap, lower)) return true;
+        if ((k & K_A) && kbPress(r, c, buf, &len, cap, lower)) return accept();
         if (g_tapNow) {                                   // touch: tap a key
             for (int rr = 0; rr < 4; rr++)
                 for (int cc = 0; cc < 10; cc++)
                     if (tapIn(150 + 38 + cc * 90, 96 + 140 + rr * 74, 82, 64)) {
                         r = rr; c = cc;
-                        if (kbPress(r, c, buf, &len, cap, lower)) return true;
+                        if (kbPress(r, c, buf, &len, cap, lower)) return accept();
                     }
             for (int cc = 0; cc < 4; cc++)
                 if (tapIn(150 + 38 + cc * 224, 96 + 140 + 4 * 74, 212, 64)) {
                     r = 4; c = cc;
-                    if (kbPress(r, c, buf, &len, cap, lower)) return true;
+                    if (kbPress(r, c, buf, &len, cap, lower)) return accept();
                 }
         }
         drawKeyboard(title, buf, r, c, lower);
@@ -15596,32 +16136,34 @@ static bool loanEditorGui(uint32_t cur, uint32_t *tgt)
 // ---- backups: pick a saved copy to put back ----
 static const char *backupWhat(char kind)
 {
-    return kind == 'E' ? "Before an edit"
-         : kind == 'L' ? "Before a loan edit"
-         : kind == 'V' ? "Before a villager edit"
-         : kind == 'R' ? "Before a restore" : "Full backup";
+    for (const auto &t : backupTypes) if (kind == t.kind) return t.label;
+    return "Full backup";
 }
 
+#define LABEL_FILE "sdmc:/switch/nookstop/backup_labels.txt"
 static int restoreGui(const Backup *l, int n)
 {
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/nookstop", 0777);
     const int ROWS = 5, RX = 250, RW = 780, RY = 192, RH = 60, RP = 68;
     const UiRect go = { 440, 566, 400, 56 }, confirm = { 330, 566, 400, 56 }, cancel = { 750, 566, 200, 56 };
     int sel = 0, top = 0;
     bool armed = false;
+    std::map<std::string, std::string> labels = nook_extra::loadLabels(LABEL_FILE);
     for (;;) {
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         ui_beginFrame("Backups > Restore a backup", armed ? "A or tap CONFIRM RESTORE: put it back     B or tap Cancel: cancel"
-                                                          : "Up/Down: pick   A: restore   B: back");
+                                                          : "Up/Down: pick   A: restore   X: label   B: back");
         drawBackButton("Back");
-        ui_banner(UI_ICON_BACKUPS, "Restore a backup", "Choose a saved copy to put back.");
+        ui_banner(UI_ICON_RESTORE, "Restore a backup", "Choose a saved copy to put back.");
         for (int i = 0; i < ROWS && top + i < n; i++) {
             const Backup &b = l[top + i];
             time_t t = (time_t)b.ts;
             char tb[48] = "?";
             struct tm *tmv = gmtime(&t);
-            if (tmv) strftime(tb, sizeof(tb), "%Y-%m-%d %H:%M UTC", tmv);
-            ui_listRow(RX, RY + i * RP, RW, RH, UI_ICON_BACKUPS, backupWhat(b.kind), tb, b.isMain ? "main.dat" : "personal.dat",
+            if (tmv) strftime(tb, sizeof(tb), "%Y-%m-%d %H:%M:%S UTC", tmv);
+            ui_listRow(RX, RY + i * RP, RW, RH, UI_ICON_BACKUPS, labels.count(b.dir) ? labels.at(b.dir).c_str() : backupWhat(b.kind), tb, b.isMain ? "main.dat" : "personal.dat",
                        C_ACCENT, top + i == sel, false);
         }
         char cnt[48];
@@ -15638,9 +16180,18 @@ static int restoreGui(const Backup *l, int n)
         ui_noteLine(636, note, armed ? C_WARN : C_DIM);
         scrollBar(RX + RW + 12, RY, ROWS * RP - (RP - RH), top, ROWS, n); ui_endFrame();
         if (!appletMainLoop()) return 0;
-        uint32_t k = uiKeys(); if (touchScroll(sel, top, n, ROWS, RP)) armed = false;
+        uint32_t k = uiKeys(); if (touchScroll(sel, top, n, ROWS, RP,RX,RY,RW)) armed = false;
+        if (!(k & (K_B|K_PLUS)) && !backTapped() && (k & K_X) && !armed) {
+            char text[40] = "";
+            snprintf(text, sizeof(text), "%s", labels.count(l[sel].dir) ? labels.at(l[sel].dir).c_str() : "");
+            if (uiKeyboard("Name this backup (leave empty to remove the name)", text, sizeof(text), true)) {
+                if (!nook_extra::setLabel(LABEL_FILE, l[sel].dir, text)) uiMessage("Backup label", "Could not save the label.");
+                labels = nook_extra::loadLabels(LABEL_FILE);
+            }
+            continue;
+        }
         if (k & K_PLUS) return 0;
-        if ((k & K_B) || backTapped()) { if (armed) armed = false; else return 0; }
+        if ((k & K_B) || backTapped()) { if (armed) { armed = false; continue; } else return 0; }
         if (k & K_UP)    { sel = (sel + n - 1) % n; armed = false; }
         if (k & K_DOWN)  { sel = (sel + 1) % n; armed = false; }
         if (k & K_LEFT)  { sel = sel >= ROWS ? sel - ROWS : 0; armed = false; }
@@ -15701,22 +16252,21 @@ static bool deleteBackupDir(const Backup &b, bool *keptFolder)
     return ok;
 }
 
-static int listDeletable(Backup *out, int maxN)
+static int listDeletable(std::vector<Backup> &out)
 {
-    static Backup all[64];
-    int n = listBackups(all, 64), m = 0;
-    for (int i = 0; i < n && m < maxN; i++) {
-        Backup e = all[i];
+    listBackups(out);
+    size_t m = 0;
+    for (Backup e : out) {
         if (e.kind == 'F' && !e.isMain) {                         // a full backup's player entry lives in <folder>/Villager0
             static const char suf[] = "/Villager0";
             size_t l = strlen(e.dir), sl = sizeof(suf) - 1;
             if (l > sl && !strcmp(e.dir + l - sl, suf)) e.dir[l - sl] = 0;
         }
-        bool dup = false;
-        for (int j = 0; j < m; j++) if (!strcmp(out[j].dir, e.dir)) dup = true;           // one row per folder
-        if (!dup) out[m++] = e;
+        // Both entries of a full backup have the same timestamp and adjacent paths.
+        if (!m || strcmp(out[m-1].dir,e.dir)) out[m++] = e;
     }
-    return m;
+    out.resize(m);
+    return (int)m;
 }
 
 static void runDeleteBackups(void)
@@ -15724,8 +16274,9 @@ static void runDeleteBackups(void)
     const int ROWS = 5, RX = 250, RW = 780, RY = 192, RH = 60, RP = 68;
     const UiRect one = { 250, 566, 380, 56 }, all = { 650, 566, 380, 56 };
     const UiRect confirm = { 330, 566, 400, 56 }, cancel = { 750, 566, 200, 56 };
-    static Backup list[64];
-    int n = listDeletable(list, 64), sel = 0, top = 0, mode = 0;       // mode 0 = browsing, 1 = delete this one?, 2 = delete all?
+    std::vector<Backup> list;
+    const auto labels = nook_extra::loadLabels(LABEL_FILE);
+    int n = listDeletable(list), sel = 0, top = 0, mode = 0;       // mode 0 = browsing, 1 = delete this one?, 2 = delete all?
     int zone = 0, btn = 0;                                             // D-pad focus: zone 0 = list, 1 = buttons; btn 0 = left
     for (;;) {
         if (sel >= n) sel = n ? n - 1 : 0;
@@ -15742,8 +16293,8 @@ static void runDeleteBackups(void)
             time_t t = (time_t)b.ts;
             char tb[48] = "?";
             struct tm *tmv = gmtime(&t);
-            if (tmv) strftime(tb, sizeof(tb), "%Y-%m-%d %H:%M UTC", tmv);
-            ui_listRow(RX, RY + i * RP, RW, RH, UI_ICON_BACKUPS, backupWhat(b.kind), tb, b.kind == 'F' ? "whole folder" : b.isMain ? "main.dat" : "personal.dat",
+            if (tmv) strftime(tb, sizeof(tb), "%Y-%m-%d %H:%M:%S UTC", tmv);
+            ui_listRow(RX, RY + i * RP, RW, RH, UI_ICON_BACKUPS, labels.count(b.dir) ? labels.at(b.dir).c_str() : backupWhat(b.kind), tb, b.kind == 'F' ? "whole folder" : b.isMain ? "main.dat" : "personal.dat",
                        C_ACCENT, top + i == sel, false);
         }
         if (n) {
@@ -15769,9 +16320,9 @@ static void runDeleteBackups(void)
         if (mode == 0) scrollBar(RX + RW + 12, RY, ROWS * RP - (RP - RH), top, ROWS, n);
         ui_endFrame();
         if (!appletMainLoop()) return;
-        uint32_t k = uiKeys(); if (mode == 0 && touchScroll(sel, top, n, ROWS, RP)) zone = 0;
+        uint32_t k = uiKeys(); if (mode == 0 && touchScroll(sel, top, n, ROWS, RP,RX,RY,RW)) zone = 0;
         if (k & K_PLUS) return;
-        if ((k & K_B) || backTapped()) { if (mode) mode = 0; else return; }
+        if ((k & K_B) || backTapped()) { if (mode) { mode = 0; continue; } else return; }
         if (!n) continue;
         bool a = (k & K_A) != 0, doIt = false;
         if (mode) {
@@ -15807,7 +16358,7 @@ static void runDeleteBackups(void)
             if (failed == 0) snprintf(m, sizeof(m), "%d backup%s deleted.", removed, removed == 1 ? "" : "s");
             else snprintf(m, sizeof(m), "%d deleted. %d could not be removed%s.", removed, failed, kept ? " (the folder has other files in it, so it was kept)" : "");
             uiMessage("Delete backups", m);
-            n = listDeletable(list, 64);
+            n = listDeletable(list);
             if (failed && n > 0) { /* the ones that failed stay in the list */ }
         }
     }
@@ -15871,7 +16422,6 @@ static void runMakeTemplate(void)
 // step 0 = "Restore this island?", step 1 = "Replace your save?" (cursor starts on Cancel).
 static bool restoreAsk(int step, const LiveDumpEntry &d, const LiveRestoreCheck &C)
 {
-    const bool bk = backupsOn();
     const int x = 280, y = 118, w = 720, h = 500, bw = 290, by = y + h - 84, bx0 = x + 55, bx1 = x + w - 55 - bw;
     const uint32_t CREAM = TH(cream,0xFFu), BROWN = TH(ink,0xFFu), SOFT = TH(inkMute,0xFFu), LEAF = TH(olive,0xFFu), ORANGE = TH(alt,0xFFu), SAND = TH(sand,0xFFu);
     // "[DA-....] Name" -> name large, the id small under it
@@ -15888,7 +16438,7 @@ static bool restoreAsk(int step, const LiveDumpEntry &d, const LiveRestoreCheck 
     int focus = step;                                   // 0 = yes, 1 = cancel
     while (appletMainLoop()) {
         ui_beginFrame("", "D-pad / stick: choose   A: select   B: cancel");
-        ui_dim(60);
+        ui_dim(112);
         ui_roundRect(x, y, w, h, 40, CREAM);
         ui_roundRect(x + 150, y - 26, w - 300, 58, 29, step ? ORANGE : LEAF);
         { const char *tt = step ? "Replace your save?" : "Restore this island?"; ui_bounceText(x + (w - ui_textW(tt, UI_LARGE)) / 2, y + 3 - ui_lineH(UI_LARGE) / 2, tt, 0xFFFFFFFFu, UI_LARGE); }
@@ -15900,19 +16450,18 @@ static bool restoreAsk(int step, const LiveDumpEntry &d, const LiveRestoreCheck 
 
         char pl[16], fl[16];
         snprintf(pl, sizeof(pl), "%d", C.nDump); snprintf(fl, sizeof(fl), "%d", C.files);
-        const char *val[3] = { pl, fl, bk ? "On" : "Off" };
+        const char *val[3] = { pl, fl, "Always" };
         const char *lab[3] = { C.nDump == 1 ? "Player" : "Players", "Files", "Safety copy" };
         for (int i = 0; i < 3; i++) {
             const int cx = x + 60 + i * 205;
             ui_roundRect(cx, y + 214, 190, 70, 24, SAND);
-            centre(cx + 95, y + 222, val[i], (i == 2 && !bk) ? ORANGE : BROWN, UI_NORMAL);
+            centre(cx + 95, y + 222, val[i], BROWN, UI_NORMAL);
             centre(cx + 95, y + 256, lab[i], SOFT, UI_SMALL);
         }
         centre(x + w / 2, y + 306, step ? "Your island and players will be replaced by this one."
                                         : "Everything in this dump goes into your save.", BROWN, UI_NORMAL);
-        centre(x + w / 2, y + 338, bk ? "Your current save is copied to the SD card first."
-                                      : "Automatic backups are off. No copy will be made,", bk ? SOFT : ORANGE, UI_NORMAL);
-        if (!bk) centre(x + w / 2, y + 366, "so your current save cannot be brought back.", ORANGE, UI_NORMAL);
+        centre(x+w/2,y+338,"First, your current save is copied to the SD card.",SOFT,UI_NORMAL);
+        if (!backupsOn()) centre(x+w/2,y+366,"This safety copy applies even with edit backups off.",ORANGE,UI_SMALL);
         if (C.saveOnly > 0) {
             snprintf(line, sizeof(line), "%d of your players %s not in this dump and will disappear from the game.",
                      C.saveOnly, C.saveOnly == 1 ? "is" : "are");
@@ -15923,11 +16472,11 @@ static bool restoreAsk(int step, const LiveDumpEntry &d, const LiveRestoreCheck 
         ui_cursor(focus ? bx1 : bx0, by, bw, 54, 20, true);
         ui_endFrame();
         uint32_t k = uiKeys();
+        if (k & (K_B | K_PLUS)) return false;
         if (k & (K_LEFT | K_RIGHT | K_UP | K_DOWN)) focus = 1 - focus;
         if (tapIn(bx0, by, bw, 54)) return true;
         if (tapIn(bx1, by, bw, 54)) return false;
         if (k & K_A) return focus == 0;
-        if (k & (K_B | K_PLUS)) return false;
     }
     return false;
 }
@@ -15948,8 +16497,7 @@ static void restoreProblemText(int code, const char *extra, const char **title, 
         case LR_BACKUP_FAIL:    *title = "Could not make a safety copy"; snprintf(text, cap, "%s", extra); break;
         case LR_WRITE_FAIL:     *title = "Restore failed"; snprintf(text, cap, "%s\n\nYour save was put back exactly as it was.", extra); break;
         case LR_ROLLBACK_FAIL:  *title = "Restore failed - restore your save";
-            if (backupsOn()) snprintf(text, cap, "%s\n\nPutting your save back ALSO failed. Do not start the game. Restore your save from the copy in sdmc:/acnh_backup/ or from JKSV / Checkpoint.", extra);
-            else snprintf(text, cap, "%s\n\nAutomatic backups were off, so there was no copy to put back. The changes were not committed. Close NookStop now and do not start the game. Check your save, or restore it from JKSV / Checkpoint.", extra);
+            snprintf(text,cap,"Do not start Animal Crossing. Restore the safety copy from sdmc:/acnh_backup/ or your independent backup.\n\n%s",extra);
             break;
         default:                *title = "Out of memory"; snprintf(text, cap, "NookStop ran out of memory. Nothing was changed."); break;
     }
@@ -15975,7 +16523,7 @@ static void runRestoreDump(void)
         }
         scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, n); ui_endFrame();
         if (!appletMainLoop()) break;
-        uint32_t k = uiKeys(); touchScroll(sel, top, n, VIS, RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, n, VIS, RP,RX,RY,RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) break;
         if (n == 0) continue;
         if (k & K_UP)   sel = (sel + n - 1) % n;
@@ -15999,12 +16547,8 @@ static void runRestoreDump(void)
         releaseLeaks();
         ui_setCrumb("Backups > Restore a dumped island");
         if (rc == LR_OK) {
-            if (R.backupDir[0])
-                snprintf(text, sizeof(text), "%d player%s and %d files were written and checked.\n\nYour previous save is copied to:\n%s\n\nStart Animal Crossing to check it.",
-                         R.players, R.players == 1 ? "" : "s", R.files, R.backupDir);
-            else
-                snprintf(text, sizeof(text), "%d player%s and %d files were written and checked.\n\nAutomatic backups are off, so no copy of your previous save was made.\n\nStart Animal Crossing to check it.",
-                         R.players, R.players == 1 ? "" : "s", R.files);
+            snprintf(text,sizeof(text),"%d player%s and %d files were written and checked.\n\nPrevious save copied to:\n%s\n\nStart Animal Crossing to check it.",
+                     R.players, R.players==1 ? "" : "s", R.files, R.backupDir);
             uiMessage("Island restored!", text);
             break;
         }
@@ -16139,39 +16683,42 @@ static void drawItemIcon(uint16_t id, int x, int y, int size)
 {
     const char *nm = itemName(id);
     if (ui_icon(id, nm, x, y, size)) return;
-    // No picture on the SD card: every item gets its own colour (its id spread around the colour wheel),
-    // so neighbouring items never look alike. The first letter sits on top.
-    float h = fmodf((float)id * 0.61803398f, 1.0f) * 6.0f;
-    int hi = (int)h;
-    float f = h - (float)hi, v = 0.82f, sat = 0.52f;
-    float p = v * (1 - sat), q = v * (1 - sat * f), t = v * (1 - sat * (1 - f));
-    float r, g, b;
-    switch (hi % 6) {
-        case 0: r = v; g = t; b = p; break;
-        case 1: r = q; g = v; b = p; break;
-        case 2: r = p; g = v; b = t; break;
-        case 3: r = p; g = q; b = v; break;
-        case 4: r = t; g = p; b = v; break;
-        default: r = v; g = p; b = q; break;
+    // Keep the SD artwork first. Without it, show the item's category.
+    // Cache artwork choices separately from the user's category filter.
+    static uint8_t pictogram[65536]={};
+    static bool seeded=false;
+    if(!seeded) {
+        const int museumIcons[MUS_CATS]={UI_ICON_FOSSIL,UI_ICON_ART,UI_ICON_FISH,UI_ICON_INSECT,UI_ICON_SEA};
+        for(int k=0;k<MUS_CATS;k++)
+            for(int i=0;i<MUSEUM_CATS[k].count;i++) pictogram[MUSEUM_CATS[k].ids[i]]=museumIcons[k];
+        seeded=true;
     }
-    uint32_t col = ((uint32_t)(r * 255.f) << 24) | ((uint32_t)(g * 255.f) << 16) | ((uint32_t)(b * 255.f) << 8) | 0xFFu;
-    ui_roundRect(x, y, size, size, size / 5, col);
-    ui_roundOutline(x, y, size, size, size / 5, 0xFFFFFF60u, 2);
-    char ch[2] = { nm[0] ? (char)toupper((unsigned char)nm[0]) : '?', 0 };
-    int fs = size >= 56 ? UI_LARGE : UI_SMALL;
-    ui_text(x + (size - ui_textW(ch, fs)) / 2, y + (size - ui_lineH(fs)) / 2, ch, C_TEXT, fs);
+    if(!pictogram[id] && nm && *nm) {
+        int category=g_catReady ? itemCatOf(id) : itemCategoryFromName(nm);
+        int symbol=category>=0 && category<ICAT_COUNT ? UI_ICON_CAT_FURNITURE+category : UI_ICON_CAT_ALL;
+        if(containsNoCase(nm," painting") || containsNoCase(nm," statue")) symbol=UI_ICON_ART;
+        pictogram[id]=(uint8_t)symbol;
+    }
+    int icon=pictogram[id]?(int)pictogram[id]:(int)UI_ICON_CAT_ALL;
+    ui_roundRect(x,y,size,size,size/3,TH(cream,0xF0));
+    ui_iconDraw(icon,x,y,size,0xFFFFFFFFu);
 }
 
 // A name with the part that matched the search drawn in the accent colour.
-static void drawNameHighlight(int x, int y, const char *name, uint32_t col, int size)
+static void drawNameHighlight(int x, int y, const char *name, uint32_t col, int size, int maxW)
 {
+    // Fit the name before highlighting it so long catalogue names cannot run into
+    // the right-hand favourite marker or the edge of the row.
+    char fit[160];
+    ui_textFit(fit, sizeof(fit), name ? name : "", size, maxW);
+    name = fit;
     int pos = -1, len = 0;
     for (int t = 0; t < g_ntok && pos < 0; t++) {
         pos = findNoCase(name, g_tok[t]);
         if (pos >= 0) len = (int)strlen(g_tok[t]);
     }
     if (pos < 0 || len == 0) { ui_text(x, y, name, col, size); return; }
-    char a[64], m[48], z[64];
+    char a[160], m[48], z[160];
     snprintf(a, sizeof(a), "%.*s", pos, name);
     snprintf(m, sizeof(m), "%.*s", len, name + pos);
     snprintf(z, sizeof(z), "%s", name + pos + len);
@@ -16187,6 +16734,44 @@ static void drawNameHighlight(int x, int y, const char *name, uint32_t col, int 
 static float g_dispTop = 0.0f;                    // the list scrolls smoothly toward `top`
 static float g_selF = -1.0f;                      // the highlight glides to the selected row
 
+#define FAV_FILE    "sdmc:/switch/nookstop/favourites.txt"
+#define RECENT_FILE "sdmc:/switch/nookstop/recent_items.txt"
+static int g_itemView = 0;                        // 0 all, 1 favourites, 2 recent
+static std::vector<uint16_t> g_favs, g_recent;
+static const char *const ITEM_VIEW[3] = { "All items", "Favourites", "Recent" };
+
+static void browseSearch(const char *q)           // search, then keep only what the chosen view holds
+{
+    searchItems(q);
+    if (!g_itemView) return;
+    int n = 0;
+    static uint8_t matches[65536];
+    memset(matches,0,sizeof(matches));
+    if (g_itemView == 1) {
+        for (uint16_t id : g_favs) matches[id] = 1;
+        for (int i=0;i<g_nRes;i++) if (matches[g_results[i]]) g_results[n++] = g_results[i];
+    } else {
+        for (int i=0;i<g_nRes;i++) matches[g_results[i]] = 1;
+        for (uint16_t id : g_recent) if (matches[id]) {
+            g_results[n++] = id;
+            matches[id] = 0;
+        }
+    }
+    g_nRes = n;
+}
+static void rememberItem(uint16_t id)
+{
+    if (!g_recent.empty() && g_recent.front()==id) return;
+    auto next = g_recent;
+    nook_extra::pushRecent(next,id);
+    if (nook_extra::saveIds(RECENT_FILE,next)) g_recent.swap(next);
+    else uiMessage("Recent items","Could not save the recent list. Check available space on your SD card.");
+}
+static int browserRowY(int idx)
+{
+    return 160 + (int)((idx-g_dispTop)*41.f);
+}
+
 static void drawBrowser(const char *q, int sel, int top, bool pick)
 {
     char crumb[120];
@@ -16194,41 +16779,64 @@ static void drawBrowser(const char *q, int sel, int top, bool pick)
     else if (g_catFilter >= 0) snprintf(crumb, sizeof(crumb), "Inventory > Item browser > %s", ICAT_NAME[g_catFilter]);
     else snprintf(crumb, sizeof(crumb), "Inventory > Item browser");
     ui_beginFrame(crumb,
-                  pick ? "A or tap the highlighted item: choose   X: search   +: sort   Y: clear   B: cancel"
-                       : "Up/Down: move  L/R: page  X: search  +: sort  Y: clear  A: add to pockets / storage  B: back");
+                  g_itemView==2 ? (pick ? "A: choose   X: search   Y: clear   -: view   ZR: favourite   B: cancel"
+                                         : "A: add   X: search   Y: clear   -: view   ZR: favourite   L/R: page   B: back") :
+                  pick ? "A: choose   X: search   +: sort   Y: clear   -: view   ZR: favourite   B: cancel"
+                       : "A: add   X: search   +: sort   Y: clear   -: view   ZR: favourite   L/R: page   B: back");
     drawBackButton(pick ? "Cancel" : "Back");
     ui_panel(24, 80, UI_W - 48, 58, NULL);
-    ui_text(44, 88, "SEARCH", C_DIM, UI_SMALL);
+    ui_iconDraw(UI_ICON_SEARCH,39,89,40,0xFFFFFFFFu);
     char line[96];
-    snprintf(line, sizeof(line), "%s", q[0] ? q : "(tap here or press X: several words work)");
-    ui_text(44, 106, line, q[0] ? C_TEXT : C_DIM, UI_NORMAL);
+    snprintf(line, sizeof(line), "%s", q[0] ? q : "Search by name or ID  (X)");
+
     char cnt[48], num1[16], num2[16];
     fmtNum(num1, sizeof(num1), (uint32_t)g_nRes);
     fmtNum(num2, sizeof(num2), (uint32_t)(g_catFilter >= 0 ? g_catCount[g_catFilter] : g_nNamed));
     snprintf(cnt, sizeof(cnt), "%s of %s", num1, num2);
-    ui_text(700, 100, cnt, C_ACCENT, UI_NORMAL);
-    drawButton(1020, 88, 190, 42, g_sortMode ? "Sort: A to Z" : "Sort: by id", C_PANEL2, C_TEXT, UI_SMALL);
+    // Keep the count right-aligned in the reserved gap before the view/sort controls.
+    // A left-aligned count at x=700 overlaps the view button once thousands separators
+    // make the result string wider (e.g. "10,883 of 10,883").
+    const int countX = 800 - ui_textW(cnt, UI_SMALL);
+    ui_textFit(line,sizeof(line),line,UI_NORMAL,countX-110);
+    ui_text(90,109-ui_lineH(UI_NORMAL)/2,line,q[0] ? C_TEXT : C_DIM,UI_NORMAL);
+    ui_text(countX,100,cnt,C_ACCENT,UI_SMALL);
+    drawButton(820, 88, 190, 42, ITEM_VIEW[g_itemView], C_PANEL2, C_TEXT, UI_SMALL);
+    drawButton(1020, 88, 190, 42, g_itemView == 2 ? "Newest first" : g_sortMode ? "Sort: A to Z" : "Sort: by ID", C_PANEL2, C_TEXT, UI_SMALL);
 
     ui_panel(24, 150, UI_W - 48, 516, NULL);
-    g_dispTop = easeTo(g_dispTop, (float)top, 0.35f);
+    if (fabsf(g_dispTop-top) >= BROWSER_ROWS || !ui_animOn() || g_touching || g_dispTop > g_nRes-BROWSER_ROWS) {
+        g_dispTop = (float)top;
+        g_selF = (float)sel;
+    } else g_dispTop = easeTo(g_dispTop, (float)top, 0.35f);
     if (g_selF < 0.f || fabsf(g_selF - (float)sel) > 60.f) g_selF = (float)sel;      // a jump (search, sort): do not glide across the whole list
     g_selF = easeTo(g_selF, (float)sel, 0.4f);
     {
         int hy = 160 + (int)((g_selF - g_dispTop) * 41.0f);
         if (g_nRes > 0 && hy >= 152 && hy + 38 <= 664) ui_row(36, hy, UI_W - 96, 38, true);
     }
-    if (g_nRes == 0) ui_text(60, 180, "No items match.", C_DIM, UI_NORMAL);
+    if (!g_nRes) {
+        const char *help = q[0] ? "No matches. Press Y to clear your search." :
+            g_itemView==1 ? "No favourites here. Switch to All items with - and press ZR on an item." :
+            g_itemView==2 ? "No recent items here. Choose an item in All items first." : "No items in this category.";
+        ui_textBox(60,180,1150,help,C_DIM,UI_NORMAL,3);
+    }
     int first = (int)g_dispTop;
     for (int idx = first; idx <= first + BROWSER_ROWS + 1 && idx < g_nRes; idx++) {
         if (idx < 0) continue;
-        int y = 160 + (int)((idx - g_dispTop) * 41.0f);
+        int y = browserRowY(idx);
         if (y < 152 || y + 38 > 664) continue;                 // only whole rows are drawn
         bool s = idx == sel;
         uint16_t id = g_results[idx];
+        if(!s && (idx&1)) ui_roundRect(36,y,UI_W-96,38,12,0xFFFFFF0Cu);
         drawItemIcon(id, 50, y + 3, 32);
         snprintf(line, sizeof(line), "%u", (unsigned)id);
         ui_text(170 - ui_textW(line, UI_NORMAL), y + 6, line, s ? C_TEXT : C_DIM, UI_NORMAL);
-        drawNameHighlight(190, y + 6, itemName(id), C_TEXT, UI_NORMAL);
+        drawNameHighlight(190, y + 6, itemName(id), C_TEXT, UI_NORMAL, 880);
+        bool fav=nook_extra::hasId(g_favs,id);
+        if(s || fav) {
+            ui_iconDraw(UI_ICON_STAR,UI_W-116,y+3,32,fav ? 0xFFFFFFFFu : 0xFFFFFF80u);
+            if(s) ui_text(UI_W-174,y+9,fav?"Saved":"Add",fav?C_ACCENT:C_DIM,UI_SMALL);
+        }
     }
     if (g_nRes > BROWSER_ROWS) {                       // scroll bar
         int th = 492, bh = th * BROWSER_ROWS / g_nRes;
@@ -16246,12 +16854,18 @@ static void giveItem(uint16_t id);      // asks where to put it (pockets or home
 // Browses (pick = false) or chooses (pick = true) an item. Returns true and sets *out when one was chosen.
 static bool browserLoop(bool pick, uint16_t *out)
 {
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/nookstop", 0777);
     if (!loadItemNames() || !buildNamedList()) {
         uiMessage("Item database", "The built-in item database could not be loaded. Please restart NookStop.");
         return false;
     }
     char q[32] = "";
-    searchItems(q);
+    g_favs = nook_extra::loadIds(FAV_FILE);
+    g_itemView = 0;
+    g_recent = nook_extra::loadIds(RECENT_FILE);
+    if (g_recent.size()>30) g_recent.resize(30);
+    browseSearch(q);
     int sel = 0, top = 0, dragAcc = 0;
     g_dispTop = 0.0f;
     drawBrowser(q, sel, top, pick);
@@ -16262,11 +16876,12 @@ static bool browserLoop(bool pick, uint16_t *out)
         bool wantSort = (k & K_PLUS) != 0;
         bool wantAct = (k & K_A) != 0;                          // details, or choose when picking
 
-        if (tapIn(1020, 88, 190, 42)) wantSort = true;
-        else if (tapIn(24, 80, UI_W - 48, 58)) wantKeyboard = true;
+        if ((k & K_MINUS) || tapIn(820, 88, 190, 42)) { g_itemView = (g_itemView + 1) % 3; browseSearch(q); sel = top = 0; }
+        else if (tapIn(1020,88,190,42)) wantSort=g_itemView!=2;
+        else if (tapIn(24,80,786,58)) wantKeyboard=true;
 
         // touch: drag to scroll, tap a row to select it, tap the selected row again to open or choose it
-        if (g_touching && g_touchMoved) {
+        if (g_touching && g_touchMoved && !g_multiTouch && g_tStartY>=150 && g_tStartY<666) {
             dragAcc += g_dragDY;
             while (dragAcc <= -41) { if (top + BROWSER_ROWS < g_nRes) top++; dragAcc += 41; }
             while (dragAcc >= 41)  { if (top > 0) top--; dragAcc -= 41; }
@@ -16276,32 +16891,52 @@ static bool browserLoop(bool pick, uint16_t *out)
         } else if (!g_touching) {
             dragAcc = 0;
         }
-        for (int i = 0; i < BROWSER_ROWS && top + i < g_nRes; i++)
-            if (tapIn(36, 160 + i * 41, UI_W - 96, 38)) {
-                if (top + i == sel) wantAct = true; else sel = top + i;
+        for (int i=(int)g_dispTop; i<g_nRes && i<=(int)g_dispTop+BROWSER_ROWS+1; ++i) {
+            int y=browserRowY(i);
+            if (y>=152 && y+38<=664 && tapIn(36,y,UI_W-96,38)) {
+                if ((i==sel || nook_extra::hasId(g_favs,g_results[i])) && tapIn(UI_W-178,y,110,38)) {
+                    sel=i;
+                    k |= K_ZR;
+                } else if (i==sel) wantAct=true; else sel=i;
+                break;
             }
+        }
 
         if (k & K_UP)   sel = sel > 0 ? sel - 1 : (g_nRes ? g_nRes - 1 : 0);
         if (k & K_DOWN) sel = sel + 1 < g_nRes ? sel + 1 : 0;
         if (k & K_L)    sel = sel > BROWSER_ROWS ? sel - BROWSER_ROWS : 0;
         if (k & K_R)    sel = sel + BROWSER_ROWS < g_nRes ? sel + BROWSER_ROWS : (g_nRes ? g_nRes - 1 : 0);
-        if (k & K_Y)    { q[0] = 0; searchItems(q); sel = top = 0; }
-        if (wantSort) { g_sortMode ^= 1; searchItems(q); sel = top = 0; }
+        if (k & K_Y)    { q[0] = 0; browseSearch(q); sel = top = 0; }
+        if (wantSort && g_itemView!=2) { g_sortMode ^= 1; browseSearch(q); sel = top = 0; }
         if (wantKeyboard) {
             char tmp[32];
             snprintf(tmp, sizeof(tmp), "%s", q);
             if (uiKeyboard("Search items: name words or an id", tmp, sizeof(tmp), true)) {
                 snprintf(q, sizeof(q), "%s", tmp);
-                searchItems(q);
+                browseSearch(q);
                 sel = top = 0;
             }
+            drawBrowser(q,sel,top,pick);
+            continue;
+        }
+        if ((k & K_ZR) && g_nRes > 0) {
+            const uint16_t id = g_results[sel];
+            auto next = g_favs;
+            if (nook_extra::hasId(next,id)) nook_extra::removeId(next,id); else next.push_back(id);
+            wantAct = false;
+            if (nook_extra::saveIds(FAV_FILE,next)) g_favs.swap(next);
+            else uiMessage("Favourites", "Could not save the list. Your favourites are unchanged.");
+            if (g_itemView == 1) { browseSearch(q); if (sel >= g_nRes) sel = g_nRes ? g_nRes - 1 : 0; wantAct = false; }
         }
         if (wantAct && g_nRes > 0) {
+            rememberItem(g_results[sel]);
             if (pick) { *out = g_results[sel]; return true; }
             giveItem(g_results[sel]);
+            if (g_itemView==2) { browseSearch(q); sel=top=0; }
         }
         if (sel < top) top = sel;
         if (sel >= top + BROWSER_ROWS) top = sel - BROWSER_ROWS + 1;
+        if (top+BROWSER_ROWS>g_nRes) top = g_nRes>BROWSER_ROWS ? g_nRes-BROWSER_ROWS : 0;
         drawBrowser(q, sel, top, pick);
     }
     return false;
@@ -16349,7 +16984,7 @@ static int pickCategoryList(const char *crumb, const char *title, const char *ba
         }
         scrollBar(CATPICK_RX + CATPICK_RW + 12, CATPICK_RY, CATPICK_ROWS * CATPICK_RP - 8, top, CATPICK_ROWS, n); ui_endFrame();
         if (!appletMainLoop()) return -1;
-        uint32_t k = uiKeys(); touchScroll(sel, top, n, CATPICK_ROWS, CATPICK_RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, n, CATPICK_ROWS, CATPICK_RP,CATPICK_RX,CATPICK_RY,CATPICK_RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) return -1;
         if (k & K_UP)   sel = (sel + n - 1) % n;
         if (k & K_DOWN) sel = (sel + 1) % n;
@@ -16413,9 +17048,8 @@ static size_t catalogueSaveLists(const std::vector<nook_catalogue::List>& lists,
         // Store only the validated list itself, not the surrounding export's profile / settings metadata.
         uint64_t hash = 1469598103934665603ull;
         for (unsigned char c : list.name) { hash ^= c; hash *= 1099511628211ull; }
-        char path[240], tmp[248];
+        char path[240];
         snprintf(path,sizeof(path),NOOKSTOP_CATALOGUE_DIR "/list_%016llx.json",(unsigned long long)hash);
-        snprintf(tmp,sizeof(tmp),"%s.tmp",path);
         std::string json = "{\"name\":\"";
         for (unsigned char c : list.name) {
             if (c == '"' || c == '\\') { json += '\\'; json += (char)c; }
@@ -16429,15 +17063,8 @@ static size_t catalogueSaveLists(const std::vector<nook_catalogue::List>& lists,
             json += item;
         }
         json += "}}";
-        FILE *f=fopen(tmp,"wb"); if(!f) continue;
-        bool ok=fwrite(json.data(),1,json.size(),f)==json.size();
-        if(ok&&fflush(f)!=0)ok=false;
-        if(fclose(f)!=0)ok=false;
-        if(!ok){remove(tmp);continue;}
-        // libnx's rename does not replace an existing file; remove the old list first.
-        struct stat oldStat;
-        if(stat(path,&oldStat)==0&&remove(path)!=0){remove(tmp);continue;}
-        if(rename(tmp,path)!=0){remove(tmp);continue;}
+        // Preserve the previous imported list if the SD card fails during replacement.
+        if (!nook_extra::replaceFile(path, json.data(), json.size())) continue;
         if(saved==0&&firstPath&&cap)snprintf(firstPath,cap,"%s",path);
         saved++;
     }
@@ -16445,9 +17072,24 @@ static size_t catalogueSaveLists(const std::vector<nook_catalogue::List>& lists,
 }
 static bool catalogueLoadLists(std::vector<StoredCatalogueList>& out)
 {
-    out.clear(); DIR *d=opendir(NOOKSTOP_CATALOGUE_DIR); if(!d)return true;
+    out.clear();
+    DIR *recovery = opendir(NOOKSTOP_CATALOGUE_DIR);
+    if (recovery) {
+        struct dirent *entry;
+        const size_t dirLen = strlen(NOOKSTOP_CATALOGUE_DIR);
+        while ((entry = readdir(recovery)) != NULL) {
+            const size_t len = strlen(entry->d_name);
+            if (len <= 9 || strcmp(entry->d_name + len - 9, ".json.bak") != 0) continue;
+            char target[240];
+            if (dirLen + 1 + (len - 4) + 1 > sizeof(target)) continue;
+            snprintf(target, sizeof(target), "%s/%.*s", NOOKSTOP_CATALOGUE_DIR, (int)(len - 4), entry->d_name);
+            nook_extra::recoverFile(target);
+        }
+        closedir(recovery);
+    }
+    DIR *d=opendir(NOOKSTOP_CATALOGUE_DIR); if(!d)return true;
     struct dirent *e;
-    while((e=readdir(d))!=NULL&&out.size()<128){size_t len=strlen(e->d_name);if(len<6||strcmp(e->d_name+len-5,".json")!=0)continue;
+    while((e=readdir(d))!=NULL&&out.size()<nook_catalogue::LIST_MAX){size_t len=strlen(e->d_name);if(len<6||strcmp(e->d_name+len-5,".json")!=0)continue;
         char path[240];
         const size_t dirLen=strlen(NOOKSTOP_CATALOGUE_DIR);
         if(dirLen+1+len+1>sizeof(path))continue;
@@ -16481,14 +17123,18 @@ static void runCatalogueListDetail(const StoredCatalogueList& entry)
         char sub[120];snprintf(sub,sizeof(sub),"%u items - imported from catalogue.ac",(unsigned)items.size());ui_banner(UI_ICON_LIST,entry.list.name.c_str(),sub);
         for(int r=0;r<rows&&top+r<(int)items.size();r++){int i=top+r;char detail[64],qty[32];snprintf(detail,sizeof(detail),"Item ID %u",(unsigned)items[i].id);snprintf(qty,sizeof(qty),"x%u",(unsigned)items[i].qty);
             const int rowY = 190 + r * 52;
-            ui_listRow(160,rowY,960,46,UI_ICON_SEARCH,itemName(items[i].id),detail,qty,C_ACCENT,i==sel,true);
-            // Replace the generic search glyph with the actual ACNH item artwork.
+            ui_listRow(160,rowY,960,46,-1,"",nullptr,qty,C_ACCENT,i==sel,true);
+            char name[128]; ui_textFit(name,sizeof(name),itemName(items[i].id),UI_SMALL,630);
+            ui_text(224,rowY+3,name,C_TEXT,UI_SMALL);
+            ui_text(224,rowY+23,detail,C_DIM,UI_SMALL);
+            // Reserve the leading space for the item itself.
             // drawItemIcon uses the same SD-card icon lookup as the Item Browser,
             // and its coloured fallback keeps the row identifiable when artwork is absent.
             drawItemIcon(items[i].id,176,rowY+6,34);
         }
         if(items.empty())ui_noteLine(330,"This list contains no placeable items.",C_DIM);
-        scrollBar(1134, 190, rows * 52 - 6, top, rows, (int)items.size()); ui_endFrame();if(!appletMainLoop())return;uint32_t k=uiKeys(); touchScroll(sel, top, (int)items.size(), rows, 52);if((k&(K_B|K_PLUS))||backTapped())return;
+        scrollBar(1134, 190, rows * 52 - 6, top, rows, (int)items.size()); ui_endFrame();if(!appletMainLoop())return;uint32_t k=uiKeys(); touchScroll(sel, top, (int)items.size(), rows, 52,160,190,960);if((k&(K_B|K_PLUS))||backTapped())return;
+        if(items.empty()) continue;
         if(k&K_UP) sel=sel>0?sel-1:(int)items.size()-1;
         if(k&K_DOWN) sel=sel+1<(int)items.size()?sel+1:0;
         bool open=(k&K_A)!=0;for(int r=0;r<rows&&top+r<(int)items.size();r++)if(tapIn(160,190+r*52,960,46)){if(top+r==sel)open=true;else sel=top+r;}
@@ -16504,7 +17150,7 @@ static void runCatalogueLists(void)
         for(int r=0;r<rows&&top+r<(int)lists.size();r++){int i=top+r;char detail[80],count[24];snprintf(detail,sizeof(detail),"%.*s",(int)sizeof(detail)-1,lists[i].file.c_str());snprintf(count,sizeof(count),"%u items",(unsigned)lists[i].list.items.size());ui_listRow(160,190+r*58,960,52,UI_ICON_LIST,lists[i].list.name.c_str(),detail,count,C_ACCENT,i==sel,true);}
         scrollBar(1134, 190, rows * 58 - 6, top, rows, (int)lists.size()); ui_endFrame();
         if(!appletMainLoop()) return;
-        uint32_t k=uiKeys(); touchScroll(sel, top, (int)lists.size(), rows, 58);
+        uint32_t k=uiKeys(); touchScroll(sel, top, (int)lists.size(), rows, 58,160,190,960);
         if((k&(K_B|K_PLUS))||backTapped()) return;
         if(k&K_UP) sel=sel>0?sel-1:(int)lists.size()-1;
         if(k&K_DOWN) sel=sel+1<(int)lists.size()?sel+1:0;
@@ -16552,7 +17198,7 @@ static void runCatalogueReceive(void)
 // assumption until a save from each version has been seen, so the screens say "assumed".
 struct SaveHeader { bool ok; uint32_t major, minor; uint16_t unk1, headerRev, unk2, saveRev; };
 static const char *const REV30_NAMES[4] = { "3.0.0", "3.0.1", "3.0.2", "3.0.3" };
-static bool revisionIs30(uint16_t r) { return r >= 31 && r <= 34; }
+
 
 static bool readSaveHeader(const char *path, SaveHeader *h)
 {
@@ -16602,7 +17248,7 @@ struct Dash {
     SaveHeader hdrMain, hdrPers;
 };
 static Dash g_dash;
-static Backup g_blist[64];
+static std::vector<Backup> g_blist;
 
 static void utf16Name(const uint8_t *p, char *out, size_t cap);
 
@@ -16614,7 +17260,7 @@ static void loadDashboard(void)
     uint32_t lv = g_dash.loan;
     memset(&g_dash, 0, sizeof(g_dash));
     g_dash.loanKnown = kl; g_dash.loanOk = ko; g_dash.loan = lv;
-    g_dash.backups = listBackups(g_blist, 64);
+    g_dash.backups = listBackups(g_blist);
     char townName[24] = "";
 
     size_t pSz = 0, hSz = 0, mSz = 0;
@@ -16622,9 +17268,12 @@ static void loadDashboard(void)
     uint8_t *h = readFile(PERSONAL_HDR, &hSz);
     FILE *mf = fopen(MAIN_DAT, "rb");
     if (mf) { fseek(mf, 0, SEEK_END); mSz = (size_t)ftell(mf); fclose(mf); }
-    g_dash.v30 = pSz == LD_PERS_FILE && mSz == LD_MAIN_FILE;
-    if (d && h && hSz >= 0x300) {
-        CryptACNH(h, d, pSz);
+    readSaveHeader(MAIN_HDR,&g_dash.hdrMain);
+    readSaveHeader(PERSONAL_HDR,&g_dash.hdrPers);
+    g_dash.v30 = pSz == LD_PERS_FILE && mSz == LD_MAIN_FILE && g_dash.hdrMain.ok && g_dash.hdrPers.ok &&
+                 revisionIs30(g_dash.hdrMain.saveRev) && g_dash.hdrMain.saveRev == g_dash.hdrPers.saveRev;
+    if (g_dash.v30 && d && h && hSz >= 0x300 && CryptACNH(h, d, pSz)) {
+
         g_dash.ok = true;
         g_dash.hotelState = hotelStatus(d, pSz, &g_dash.hotelVal);
         if (g_dash.v30) {
@@ -16640,15 +17289,14 @@ static void loadDashboard(void)
     if (d && g_dash.ok && pSz == LD_PERS_FILE) utf16Name(d + 0xC24Cu, townName, sizeof(townName));      // PERS_TOWNNAME
     free(d);
     free(h);
-    readSaveHeader(MAIN_HDR, &g_dash.hdrMain);
-    readSaveHeader(PERSONAL_HDR, &g_dash.hdrPers);
+
     ui_setIsland(townName);                  // the island name in the header comes from this save
     char chip[48];
     if (g_dash.hdrMain.ok && revisionIs30(g_dash.hdrMain.saveRev) && g_dash.v30) {
         snprintf(chip, sizeof(chip), "ACNH %s", REV30_NAMES[g_dash.hdrMain.saveRev - 31]);
         ui_setStatus(chip, C_ACCENT);
     } else if (g_dash.hdrMain.ok) {
-        snprintf(chip, sizeof(chip), "Unknown revision %u", (unsigned)g_dash.hdrMain.saveRev);
+        snprintf(chip, sizeof(chip), "Check save in Settings > About");
         ui_setStatus(chip, C_WARN);
     } else if (g_dash.ok && g_dash.v30) {
         ui_setStatus("ACNH game version 3.0 (checked by file size)", C_ACCENT);
@@ -17826,7 +18474,7 @@ static void runMuseumCategory(MuseumCtx &c, int cat)
         bool canEdit = museumEditable(c);
         char title[96], sub[160], dlabel[40];
         snprintf(title, sizeof(title), "%s  |  %d of %d donated  |  %d missing", C.name, have, C.count, C.count - have);
-        snprintf(sub, sizeof(sub), "%s%s%s", canEdit ? "Changes WRITE to your real save. A backup is made first." : "Read-only: this save's museum cannot be edited safely.",
+        snprintf(sub, sizeof(sub), "%s%s%s", canEdit ? (backupsOn() ? "Save changes with a backup." : "Automatic backups are OFF.") : "Read-only: this save's museum cannot be edited safely.",
                  query[0] ? "   Search: " : "", query[0] ? query : "");
         snprintf(dlabel, sizeof(dlabel), "New donor: slot %d", donorSel);
         char crumb[64];
@@ -17879,7 +18527,7 @@ static void runMuseumCategory(MuseumCtx &c, int cat)
         }
         scrollBar(UI_W - 40, 232, 330, scroll, 6, nVis); ui_endFrame();
         if (!appletMainLoop()) return;
-        uint32_t k = uiKeys(); touchScroll(sel, scroll, nVis, 6, 56);
+        uint32_t k = uiKeys(); touchScroll(sel, scroll, nVis, 6, 56,48,232,UI_W-96);
         if ((k & (K_B | K_PLUS)) || backTapped()) return;
         if ((k & K_UP) && nVis > 0) sel = (sel + nVis - 1) % nVis;
         if ((k & K_DOWN) && nVis > 0) sel = (sel + 1) % nVis;
@@ -17889,6 +18537,7 @@ static void runMuseumCategory(MuseumCtx &c, int cat)
         if ((k & K_ZL) || tapIn(564, 190, 190, 38)) donorSel = (donorSel + 1) % 8;
         if ((k & K_Y) || tapIn(48, 190, 140, 38)) {
             if (uiKeyboard("Search this category", query, sizeof(query), true)) { sel = scroll = 0; rebuild = true; }
+            continue;
         }
         bool toggle = (k & K_A) != 0;
         for (int row = 0; row < 6; row++) {
@@ -18029,7 +18678,7 @@ static void runPlayerInfo(void)
     dec = (uint8_t *)malloc(pSz);
     if (!dec) { free(raw); free(hdr); uiMessage("Player Passport", "Out of memory reading player data."); return; }
     memcpy(dec, raw, pSz);
-    CryptACNH(hdr, dec, pSz);
+    if (!CryptACNH(hdr, dec, pSz)) { free(raw); free(hdr); free(dec); uiMessage("Passport", "Unsupported player save."); return; }
     Region regs[32];
     int nr = findRegions(dec, pSz, regs, 32);
     bool hashesOk = nr > 0 && allHashesValid(dec, regs, nr);
@@ -18150,7 +18799,7 @@ static bool personalEditLoad(PersonalEdit &e)
     e.dec = (uint8_t *)malloc(e.pSz);
     if (!e.dec) { personalEditFree(e); return false; }
     memcpy(e.dec, e.raw, e.pSz);
-    CryptACNH(e.hdr, e.dec, e.pSz);
+    if (!CryptACNH(e.hdr, e.dec, e.pSz)) { personalEditFree(e); return false; }
     e.n = findRegions(e.dec, e.pSz, e.reg, 32);
     if (e.n <= 0 || !allHashesValid(e.dec, e.reg, e.n)) { personalEditFree(e); return false; }
     return true;
@@ -18169,9 +18818,7 @@ static int writePersonalRange(const PersonalEdit &e, uint32_t off, const uint8_t
     if (memcmp(e.dec + off, newBytes, len) == 0) return 3;
 
     if (backupsOn()) {
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_write_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "write", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/personal.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/personalHeader.dat", dirOut);
@@ -18185,7 +18832,7 @@ static int writePersonalRange(const PersonalEdit &e, uint32_t off, const uint8_t
     memcpy(mod, e.dec, e.pSz);
     memcpy(mod + off, newBytes, len);
     WriteLE32(mod + e.reg[ri].off, Murmur3Hash(mod + e.reg[ri].off + 4, e.reg[ri].len));
-    CryptACNH(e.hdr, mod, e.pSz);
+    if (!CryptACNH(e.hdr, mod, e.pSz)) { free(mod); return 3; }
     bool wrote = writeLive(PERSONAL, mod, e.pSz);
     free(mod);
 
@@ -18193,8 +18840,8 @@ static int writePersonalRange(const PersonalEdit &e, uint32_t off, const uint8_t
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(PERSONAL, &vSz);
-        if (back && vSz == e.pSz) {
-            CryptACNH(e.hdr, back, vSz);
+        if (back && vSz == e.pSz && CryptACNH(e.hdr, back, vSz)) {
+
             Region r2[32];
             int m2 = findRegions(back, vSz, r2, 32);
             good = m2 == e.n;
@@ -18249,7 +18896,7 @@ static void runReactionsView(void)
         drawBackButton("Back");
         char banner[128];
         snprintf(banner, sizeof(banner), "%d of %d reactions learned, %d on your reaction wheel", have, N, reactCountWheel(wheel));
-        ui_banner(UI_ICON_INFO, "Reactions", banner);
+        ui_banner(UI_ICON_REACTIONS, "Reactions", banner);
         for (int row = 0; row < VIS && top + row < N; row++) {
             int i = top + row;
             const PlayerReactionDef &r = PLAYER_REACTIONS[i];
@@ -18257,16 +18904,16 @@ static void runReactionsView(void)
             bool onWheel = reactOnWheel(wheel, r.id);
             const char *sub = onWheel ? "Learned, on your reaction wheel" : (learned ? "Learned" : "Not learned yet");
             const char *val = onWheel ? "Wheel" : (learned ? "Learned" : "");
-            ui_listRow(RX, RY + row * RP, RW, RH, UI_ICON_INFO, r.name, sub, val,
+            ui_listRow(RX, RY + row * RP, RW, RH, UI_ICON_REACTIONS, r.name, sub, val,
                        onWheel ? C_WARN : (learned ? C_ACCENT : C_DIM), i == sel, false);
         }
         ui_noteLine(RY + VIS * RP + 6,
                     dirty ? "Unsaved changes. Press Y to write them to your save."
-                          : "Nothing is written until you press Y. A backup is made first.",
+                          : (backupsOn() ? "Y: review changes before saving with a backup." : "Y: review changes. Automatic backups are OFF."),
                     dirty ? C_WARN : C_DIM);
         scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, N); ui_endFrame();
         if (!appletMainLoop()) break;
-        uint32_t k = uiKeys(); touchScroll(sel, top, N, VIS, RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, N, VIS, RP,RX,RY,RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) {
             if (!dirty || uiConfirmEx("Reactions", "Discard your unsaved changes?", "Discard", "Keep editing")) break;
             continue;
@@ -18361,13 +19008,13 @@ static void runAchievementMilestones(uint8_t *blk, const PlayerAchievementDef &a
         char banner[128];
         snprintf(banner, sizeof(banner), "Your counter is %u. %d of %d milestones reached",
                  (unsigned)achCounter(blk, a.index), achMilestonesOn(blk, a.index, a.milestones), (int)a.milestones);
-        ui_banner(UI_ICON_INFO, a.name, banner);
+        ui_banner(UI_ICON_ACHIEVEMENTS, a.name, banner);
         for (int j = 0; j < a.milestones && j < ACH_MILESTONE_SLOTS; j++) {
             bool on = achMilestoneOn(blk, a.index, j);
             char label[32], sub[64];
             snprintf(label, sizeof(label), "Milestone %d", j + 1);
             snprintf(sub, sizeof(sub), "Counter target: %u", (unsigned)achRequiredCounter(((j < 5) ? a.t[j] : 0), j));
-            ui_listRow(RX, RY + j * RP, RW, RH, UI_ICON_INFO, label, sub, on ? "Reached" : "",
+            ui_listRow(RX, RY + j * RP, RW, RH, on ? UI_ICON_OK : UI_ICON_ACHIEVEMENTS, label, sub, on ? "Reached" : "",
                        on ? C_WARN : C_DIM, j == sel, false);
         }
         ui_noteLine(RY + ACH_MILESTONE_SLOTS * RP + 6,
@@ -18381,7 +19028,7 @@ static void runAchievementMilestones(uint8_t *blk, const PlayerAchievementDef &a
         if ((k & K_UP) && sel > 0) sel--;
         if ((k & K_DOWN) && sel < a.milestones - 1) sel++;
         for (int j = 0; j < a.milestones && j < ACH_MILESTONE_SLOTS; j++)
-            if (tapIn(RX, RY + j * RP, RW, RH)) sel = j;
+            if (tapIn(RX, RY + j * RP, RW, RH)) { if(sel==j) k|=K_A; else sel=j; }
         if (k & K_A) {
             uint16_t y; uint8_t m, d;
             achToday(&y, &m, &d);
@@ -18424,7 +19071,7 @@ static void runAchievementsEdit(void)
         drawBackButton("Back");
         char banner[128];
         snprintf(banner, sizeof(banner), "%d of %d achievements complete, %d of %d milestones reached", complete, N, reached, total);
-        ui_banner(UI_ICON_INFO, "Achievements", banner);
+        ui_banner(UI_ICON_ACHIEVEMENTS, "Achievements", banner);
         for (int row = 0; row < VIS && top + row < N; row++) {
             int i = top + row;
             const PlayerAchievementDef &a = PLAYER_ACHIEVEMENTS[i];
@@ -18432,16 +19079,16 @@ static void runAchievementsEdit(void)
             char sub[64], val[24];
             snprintf(sub, sizeof(sub), "%d of %d milestones reached", got, (int)a.milestones);
             snprintf(val, sizeof(val), "%u", (unsigned)achCounter(blk, a.index));
-            ui_listRow(RX, RY + row * RP, RW, RH, UI_ICON_INFO, a.name, sub, val,
+            ui_listRow(RX, RY + row * RP, RW, RH, UI_ICON_ACHIEVEMENTS, a.name, sub, val,
                        got == a.milestones ? C_WARN : C_ACCENT, i == sel, true);
         }
         ui_noteLine(RY + VIS * RP + 6,
                     dirty ? "Unsaved changes. Press Y to write them to your save."
-                          : "Nothing is written until you press Y. A backup is made first.",
+                          : (backupsOn() ? "Y: review changes before saving with a backup." : "Y: review changes. Automatic backups are OFF."),
                     dirty ? C_WARN : C_DIM);
         scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, N); ui_endFrame();
         if (!appletMainLoop()) break;
-        uint32_t k = uiKeys(); touchScroll(sel, top, N, VIS, RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, N, VIS, RP,RX,RY,RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) {
             if (!dirty || uiConfirmEx("Achievements", "Discard your unsaved changes?", "Discard", "Keep editing")) break;
             continue;
@@ -21170,7 +21817,7 @@ struct Model {
     Model() : buf(0), orig(0), jr(0), jn(0), jcap(0), grp(1), journalDropped(false) { opt.snap = opt.noOverwrite = opt.autoExt = true; }
     ~Model() { release(); }
 
-    void release() { free(buf); free(orig); free(jr); buf = orig = 0; jr = 0; jn = jcap = 0; }
+    void release() { free(buf); free(orig); free(jr); buf = orig = 0; jr = 0; jn = jcap = 0; redoClear(); }
 
     // Copies the map region out of the decrypted main.dat.
     bool load(const uint8_t *dec, size_t sz)
@@ -21187,7 +21834,7 @@ struct Model {
     }
 
     // After a successful save the written state becomes the new baseline.
-    void markSaved() { memcpy(orig, buf, REGION_LEN); jn = 0; journalDropped = false; }
+    void markSaved() { memcpy(orig, buf, REGION_LEN); jn = 0; journalDropped = false; redoClear(); }
 
     bool dirty() const { return memcmp(buf, orig, REGION_LEN) != 0; }
 
@@ -21203,6 +21850,7 @@ struct Model {
             size_t n = len > 14 ? 14 : len;
             uint8_t *p = at(abs);
             if (memcmp(p, data, n) != 0) {
+                redoClear();                 // a new change ends the redo history
                 if (jn >= JMAX) { jn = 0; journalDropped = true; }
                 if (jn == jcap) {
                     size_t nc = jcap ? jcap * 2 : 4096;
@@ -21223,6 +21871,25 @@ struct Model {
 
     bool canUndo() const { return jn > 0; }
 
+    Undo *rj = 0; size_t rn = 0, rcap = 0;           // undone steps, newest last
+    bool canRedo() const { return rn > 0; }
+    void redoClear() { free(rj); rj = 0; rn = rcap = 0; }
+    int redo()
+    {
+        if (!rn) return 0;
+        const uint16_t g = rj[rn - 1].grp;
+        int n = 0;
+        while (rn > 0 && rj[rn - 1].grp == g && jn < jcap) {       // the journal had room for these before
+            const Undo u = rj[--rn];
+            Undo &back = jr[jn++];
+            back = u;
+            memcpy(back.old, at(u.off), u.len);
+            memcpy(at(u.off), u.old, u.len);
+            n++;
+        }
+        return n;
+    }
+
     // Reverts the latest action; returns how many pieces were restored.
     int undo()
     {
@@ -21231,6 +21898,12 @@ struct Model {
         int n = 0;
         while (jn > 0 && jr[jn - 1].grp == g) {
             Undo &u = jr[--jn];
+            if (rn == rcap) {
+                const size_t nc = rcap ? rcap * 2 : 1024;
+                Undo *grown = (Undo *)realloc(rj, nc * sizeof(Undo));
+                if (grown) { rj = grown; rcap = nc; }
+            }
+            if (rn < rcap) { rj[rn] = u; memcpy(rj[rn].old, at(u.off), u.len); rn++; }
             memcpy(at(u.off), u.old, u.len);
             n++;
         }
@@ -21686,12 +22359,14 @@ static inline bool importDesignMap(Model &m, const uint8_t *in, size_t len)
 
 // ---------------------------------------------------------------- end map_model.h
 
+#include "nookstop_map3d.h"      // the 3D view: camera, scene and picking (pure logic)
+
 // ---------------- state ----------------
 enum { ME_TAB_ITEMS = 0, ME_TAB_BUILDINGS, ME_TAB_TERRAIN, ME_TAB_ACRES, ME_TABS };
 static const char *const ME_TAB_NAME[ME_TABS] = { "Items", "Buildings", "Terrain", "Acres" };
 
 enum { ME_ACT_PRIMARY = 1, ME_ACT_DELETE, ME_ACT_PICK, ME_ACT_COPY, ME_ACT_ROTATE, ME_ACT_DETAILS, ME_ACT_LAYER,
-       ME_ACT_UNDO, ME_ACT_MENU, ME_ACT_SAVE, ME_ACT_BACK, ME_ACT_NEXT, ME_ACT_PREV, ME_ACT_RADIUS, ME_ACT_MODE };
+       ME_ACT_UNDO, ME_ACT_MENU, ME_ACT_SAVE, ME_ACT_BACK, ME_ACT_NEXT, ME_ACT_PREV, ME_ACT_RADIUS, ME_ACT_MODE, ME_ACT_REDO };
 
 struct MeCtx {
     uint8_t *raw, *dec, *hdr;
@@ -21705,7 +22380,9 @@ struct MapEd {
     MeCtx c;
     int tab;
     int cx, cy;                 // cursor, absolute item tile
-    int vx, vy;                 // top-left of the 32 x 32 tile viewport
+    int vx, vy;                 // top-left tile of the viewport
+    int zoom;
+    uint8_t recent[3][8]; int nRecent;       // brushes used in this session
     int layer;
     uint8_t brush[8]; bool brushSet;
     uint8_t tbrush[14];
@@ -21713,17 +22390,51 @@ struct MapEd {
     bool variation;
     int bsel;                   // selected building 0..46 (46 = the plaza)
     bool stroke;                // a held A is painting: one undo step for the whole stroke
-    uint32_t grid[32 * 32]; bool gridDirty; int gridKey;      // viewport pixels (0xRRGGBBAA)
-    uint32_t *miniPx; uint32_t acrePx[72 * 64]; bool miniDirty, miniChanged, acreChanged;
+    uint32_t grid[288 * 256]; bool gridDirty; int gridKey;      // viewport pixels, one per tile (0xRRGGBBAA)
+    uint32_t *vpDisp;           // viewport at screen size: every tile is zoom-cell pixels, with edges and grid baked in
+    uint32_t *miniPx; uint32_t acrePx[144 * 128]; bool miniDirty, miniChanged, acreChanged;
     bool grab;                  // Buildings tab: the D-pad moves the selected building
+    char houseLabels[18][28];   // player 1-8, then villager 1-10; display-only names for the 3D map
+    bool houseLabelValid[18];
+    bool journalWarned;
     char msg[200]; int msgFrames;
 };
 static MapEd g_me;
+static void meLoadHouseLabels(MapEd &e);
 
-#define ME_VX 28
-#define ME_VY 90
-#define ME_CELL 18
-#define ME_RX 620
+// State of the 3D view. It only affects what is shown; editing and saving work on MapEd::m as before.
+struct Me3 {
+    bool on;                    // 3D or the flat view
+    bool helpSeen;
+    map3d::Camera cam;          // what is on screen now
+    float goalX, goalZ, goalYaw, goalPitch, goalScale;       // where the camera is easing to
+    map3d::Scene scene;
+    std::vector<map3d::Vtx> over;       // cursor and selection, rebuilt every frame
+    bool groundDirty, sceneDirty;
+    int key;                    // tab, so items appear and disappear with it
+    int lastCx, lastCy;         // to scroll only when the cursor really moves
+};
+static Me3 g_m3;
+#define ME3_PREFS "sdmc:/switch/nookstop/map3d.ini"
+
+#define ME_VX 168
+#define ME_VY 80
+#define ME_MAPW 784
+#define ME_MAPH 520
+#define ME_ZOOMS 13
+#define ME_ZOOM_MIN 3                   // zoom index 3 = 6 px per tile; 4 px looked blurry on the Switch
+// Tile pixels per cell, smallest to largest. 2px shows the complete 288x256 island.
+static const int ME_CELLS[ME_ZOOMS] = { 2, 3, 4, 6, 8, 10, 13, 16, 20, 26, 32, 40, 48 };
+#define ME_CELL (ME_CELLS[g_me.zoom])
+#define ME_VW ((ME_MAPW / ME_CELL) < mapm::ABS_W ? (ME_MAPW / ME_CELL) : mapm::ABS_W)
+#define ME_VH ((ME_MAPH / ME_CELL) < mapm::ABS_H ? (ME_MAPH / ME_CELL) : mapm::ABS_H)
+#define ME_RX 968
+#define ME_ACRE_COLS 9
+#define ME_ACRE_ROWS 8
+#define ME_ACRE_W 64                          // 4 x 16 terrain tiles: the preview is drawn at exactly 4x, so it stays sharp
+#define ME_ACRE_H 64
+#define ME_ACRE_X0 (ME_VX + (ME_MAPW - ME_ACRE_COLS * ME_ACRE_W) / 2)   // grid centred in the map area
+#define ME_ACRE_Y0 (ME_VY + (ME_MAPH - ME_ACRE_ROWS * ME_ACRE_H) / 2)
 
 static inline uint32_t meRGBA(uint32_t argb) { return (argb << 8) | 0xFFu; }
 
@@ -21734,7 +22445,17 @@ static void meSay(MapEd &e, const char *t)
     snprintf(e.msg, sizeof(e.msg), "%s", t);
     e.msgFrames = 240;
 }
-static void meDirty(MapEd &e) { e.gridDirty = true; e.miniDirty = true; }
+static void meDirty(MapEd &e)
+{
+    e.gridDirty = true;
+    e.miniDirty = true;
+    g_m3.groundDirty = true;
+    if (!e.m.journalDropped) e.journalWarned = false;
+    else if (!e.journalWarned) {
+        e.journalWarned = true;
+        meSay(e, "This large edit exceeded undo history. Check it carefully before saving.");
+    }
+}
 
 // ---------------- names ----------------
 static bool g_meNamesOk = true;
@@ -21745,7 +22466,7 @@ static const char *meItemLabel(uint16_t id, char *buf, size_t cap)
     if (id == mapm::ID_EXT) return "(part of a larger item)";
     if (id >= mapm::FIELD_MIN) {
         const char *n = mapm::fieldObjectName(id);
-        if (n) snprintf(buf, cap, "%s", n);
+        if (n) map3d::friendlyName(n, buf, cap);
         else snprintf(buf, cap, "Island object %u", (unsigned)id);
         return buf;
     }
@@ -21830,10 +22551,11 @@ static int mePickList(const char *title, const char *subtitle, int n, MeLabelFn 
         if ((k & K_R)) sel = sel + VIS > cnt - 1 ? (cnt > 0 ? cnt - 1 : 0) : sel + VIS;
         if (searchable && ((k & K_X) || tapIn(1020, 88, 190, 42))) {
             if (uiKeyboard("Search", q, sizeof(q), true)) refilter = true;
+            g_tapNow=false; continue;
         }
         if (searchable && (k & K_Y) && q[0]) { q[0] = 0; refilter = true; }
         bool dragged = false;
-        if (g_touching && g_touchMoved) {
+        if (g_touching && g_touchMoved && !g_multiTouch && g_tStartY>=RY && g_tStartY<RY+VIS*RP) {
             dragAcc += g_dragDY;
             while (dragAcc >= 40) { if (top > 0) top--; dragAcc -= 40; dragged = true; }
             while (dragAcc <= -40) { if (top + VIS < cnt) top++; dragAcc += 40; dragged = true; }
@@ -21867,6 +22589,79 @@ static void meNameLabel(int i, char *a, size_t ac, char *b, size_t bc, char *c, 
     snprintf(c, cc, "%s", x->t[i].id == x->cur ? "current" : "");
 }
 
+// Plain-English acre names. Internal codes such as "S 03" or "Sea SE 01" become "Beach, south side" or
+// "Sea, south-east corner", and a version number is kept only when it tells two acres apart.
+static void meAcreFriendly(const char *raw, char *out, size_t cap)
+{
+    if (strcmp(raw, "Flat") == 0) { snprintf(out, cap, "Flat ground"); return; }
+    char base[64];
+    snprintf(base, sizeof(base), "%s", raw);
+    int version = 0;
+    size_t n = strlen(base);
+    if (n >= 3 && base[n - 3] == ' ' && base[n - 2] >= '0' && base[n - 2] <= '9' && base[n - 1] >= '0' && base[n - 1] <= '9') {
+        version = (base[n - 2] - '0') * 10 + (base[n - 1] - '0');
+        base[n - 3] = 0;
+    }
+    static const struct { const char *code, *words; } DIRS[] = {
+        { "NW", "north-west" }, { "NE", "north-east" }, { "SW", "south-west" }, { "SE", "south-east" },
+        { "N", "north" }, { "S", "south" }, { "E", "east" }, { "W", "west" } };
+    const char *sp = strrchr(base, ' ');
+    const char *last = sp ? sp + 1 : base;
+    const char *words = NULL;
+    bool corner = false;
+    for (size_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++)
+        if (strcmp(last, DIRS[i].code) == 0) { words = DIRS[i].words; corner = strlen(DIRS[i].code) == 2; break; }
+    if (words) {
+        char what[48];
+        if (sp) snprintf(what, sizeof(what), "%.*s", (int)(sp - base), base);
+        else snprintf(what, sizeof(what), "Beach");
+        snprintf(out, cap, "%s, %s %s", what, words, corner ? "corner" : "side");
+    } else {
+        snprintf(out, cap, "%s", base);
+    }
+    if (version > 0) {
+        size_t k = strlen(out);
+        snprintf(out + k, cap > k ? cap - k : 0, " (version %d)", version);
+    }
+}
+
+static char g_acreFriendlyName[MAP_ACRE_NAME_COUNT][72];
+static MapNameId g_acreFriendly[MAP_ACRE_NAME_COUNT];
+static bool g_acreFriendlyBuilt = false;
+static const MapNameId *meAcreFriendlyTable(int *n)
+{
+    if (!g_acreFriendlyBuilt) {
+        for (int i = 0; i < MAP_ACRE_NAME_COUNT; i++) {
+            meAcreFriendly(MAP_ACRE_NAMES[i].name, g_acreFriendlyName[i], sizeof(g_acreFriendlyName[i]));
+            g_acreFriendly[i].id = MAP_ACRE_NAMES[i].id;
+            g_acreFriendly[i].name = g_acreFriendlyName[i];
+        }
+        g_acreFriendlyBuilt = true;
+    }
+    *n = MAP_ACRE_NAME_COUNT;
+    return g_acreFriendly;
+}
+
+// Acre picker rows: the plain name only, with "current" marked. No internal ids are shown.
+static void meAcreLabelPlain(int i, char *a, size_t ac, char *b, size_t bc, char *c, size_t cc, void *vp)
+{
+    MeNameCtx *x = (MeNameCtx *)vp;
+    snprintf(a, ac, "%s", x->t[i].name);
+    if (bc) b[0] = 0;
+    snprintf(c, cc, "%s", x->t[i].id == x->cur ? "current" : "");
+}
+
+static int mePickAcre(const char *title, int curId)
+{
+    int n = 0;
+    const MapNameId *t = meAcreFriendlyTable(&n);
+    MeNameCtx x = { t, n, curId, false };
+    int cur = -1;
+    for (int i = 0; i < n; i++) if (t[i].id == curId) { cur = i; break; }
+    int r = mePickList(title, "Choose what this part of the island looks like. X searches.", n, meAcreLabelPlain, &x, cur, true);
+    return r < 0 ? -1 : (int)t[r].id;
+}
+
 // Picks one id out of a name table; returns -1 when cancelled.
 static int mePickName(const char *title, const MapNameId *t, int n, int curId)
 {
@@ -21880,9 +22675,13 @@ static int mePickName(const char *title, const MapNameId *t, int n, int curId)
 static const MapNameId *meFieldTable(int *n)
 {
     static MapNameId tbl[FIELD_OBJECT_NAME_COUNT];
+    static char names[FIELD_OBJECT_NAME_COUNT][48];
     static bool built = false;
     if (!built) {
-        for (int i = 0; i < FIELD_OBJECT_NAME_COUNT; i++) { tbl[i].id = FIELD_OBJECT_NAMES[i].id; tbl[i].name = FIELD_OBJECT_NAMES[i].name; }
+        for (int i = 0; i < FIELD_OBJECT_NAME_COUNT; i++) {
+            map3d::friendlyName(FIELD_OBJECT_NAMES[i].name, names[i], sizeof(names[i]));
+            tbl[i].id = FIELD_OBJECT_NAMES[i].id; tbl[i].name = names[i];
+        }
         built = true;
     }
     *n = FIELD_OBJECT_NAME_COUNT;
@@ -21936,10 +22735,8 @@ static bool mePickBrush(uint8_t raw[8])
 // ---------------- geometry helpers ----------------
 static void meClampView(MapEd &e)
 {
-    if (e.vx < 0) e.vx = 0;
-    if (e.vy < 0) e.vy = 0;
-    if (e.vx > mapm::ABS_W - 32) e.vx = mapm::ABS_W - 32;
-    if (e.vy > mapm::ABS_H - 32) e.vy = mapm::ABS_H - 32;
+    e.vx = meClampI(e.vx, 0, mapm::ABS_W - ME_VW);
+    e.vy = meClampI(e.vy, 0, mapm::ABS_H - ME_VH);
 }
 static void meClampCursor(MapEd &e)
 {
@@ -21952,22 +22749,48 @@ static void meClampCursor(MapEd &e)
 // Keeps the cursor inside the viewport, scrolling one tile at a time once it comes within 3 tiles of an edge.
 static void meFollow(MapEd &e)
 {
-    int ox = e.vx, oy = e.vy;
+    const int ox = e.vx, oy = e.vy, w = ME_VW, h = ME_VH;
     if (e.cx < e.vx + 3) e.vx = e.cx - 3;
-    if (e.cx > e.vx + 28) e.vx = e.cx - 28;
+    if (e.cx > e.vx + w - 4) e.vx = e.cx - w + 4;
     if (e.cy < e.vy + 3) e.vy = e.cy - 3;
-    if (e.cy > e.vy + 28) e.vy = e.cy - 28;
-    meClampView(e);
-    if (e.cx < e.vx) e.vx = e.cx;
-    if (e.cx >= e.vx + 32) e.vx = e.cx - 31;
-    if (e.cy < e.vy) e.vy = e.cy;
-    if (e.cy >= e.vy + 32) e.vy = e.cy - 31;
+    if (e.cy > e.vy + h - 4) e.vy = e.cy - h + 4;
     meClampView(e);
     if (ox != e.vx || oy != e.vy) e.gridDirty = true;
 }
+// After a pan or zoom the cursor comes along, so it does not drag the view back.
+static void meKeepCursorInView(MapEd &e)
+{
+    e.cx = meClampI(e.cx, e.vx + 4, e.vx + ME_VW - 5);
+    e.cy = meClampI(e.cy, e.vy + 4, e.vy + ME_VH - 5);
+    meClampCursor(e);
+}
+static void me3Scale(float factor)
+{
+    float k = g_m3.goalScale * factor;
+    g_m3.goalScale = k < map3d::SCALE_MIN ? map3d::SCALE_MIN : (k > map3d::SCALE_MAX ? map3d::SCALE_MAX : k);
+}
+static bool me3Active(const MapEd &e) { return g_m3.on && e.tab != ME_TAB_ACRES; }
+static void me3LookAt(float x, float z)
+{
+    g_m3.goalX = x < 0 ? 0 : (x > mapm::ABS_W ? mapm::ABS_W : x);
+    g_m3.goalZ = z < 0 ? 0 : (z > mapm::ABS_H ? mapm::ABS_H : z);
+}
+static void meZoom(MapEd &e, int step)
+{
+    if (me3Active(e)) { me3Scale(step > 0 ? 1.35f : 1.0f / 1.35f); return; }
+    const int z = meClampI(e.zoom + step, ME_ZOOM_MIN, ME_ZOOMS - 1);
+    if (z == e.zoom) return;
+    const int mx = e.vx + ME_VW / 2, my = e.vy + ME_VH / 2;
+    e.zoom = z;
+    e.vx = mx - ME_VW / 2; e.vy = my - ME_VH / 2;
+    meClampView(e);
+    meKeepCursorInView(e);
+    e.gridDirty = true;
+}
 static void meCenterOn(MapEd &e, int ax, int ay)
 {
-    e.vx = ax - 16; e.vy = ay - 16;
+    me3LookAt(ax + 0.5f, ay + 0.5f);
+    e.vx = ax - ME_VW / 2; e.vy = ay - ME_VH / 2;
     meClampView(e);
     e.gridDirty = true;
 }
@@ -21982,13 +22805,14 @@ static void meAcreLabel(int ax, int ay, char *out, size_t cap)
 // The viewport (32 x 32 tiles), the minimap (one pixel per tile) and the acre overview are small pictures that are
 // rebuilt only when the map or the view changes, then drawn with one call each. (Thousands of ui_fill calls per frame
 // made the D-pad feel slow.) If pictures are not available, the same pixels are drawn with ui_fill runs instead.
-static int g_meVpImg = -2, g_meMiniImg = -2, g_meAcreImg = -2;          // -2: not made yet, -1: not available
+static int g_meVpImg[ME_ZOOMS] = { -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2 }, g_meMiniImg = -2, g_meAcreImg = -2;          // -2: not made yet, -1: not available
 
 static void meRebuildGrid(MapEd &e)
 {
-    bool items = e.tab != ME_TAB_TERRAIN;
-    for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++)
-        e.grid[y * 32 + x] = meRGBA(e.m.cellColor(e.vx + x, e.vy + y, e.layer, items));
+    const bool items = e.tab != ME_TAB_TERRAIN;
+    const int w = ME_VW, h = ME_VH;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        e.grid[y * w + x] = meRGBA(e.m.cellColor(e.vx + x, e.vy + y, e.layer, items));
     e.gridDirty = false;
 }
 
@@ -22003,7 +22827,14 @@ static void meRebuildMini(MapEd &e)
         if (!col) col = e.m.groundColor(x, y);
         e.miniPx[y * 288 + x] = meRGBA(col);
     }
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 72; x++) e.acrePx[y * 72 + x] = e.miniPx[(y * 4 + 2) * 288 + x * 4 + 2];
+    // Acre overview: one pixel per terrain tile (16 x 16 per acre), read from the actual ground, so it matches the
+    // map and follows terrain edits (this runs whenever the minimap is rebuilt).
+    const uint32_t EMPTY = meRGBA(0xFF2A2A3Au);
+    for (int r = 0; r < 8; r++) for (int c = 0; c < 9; c++)
+        for (int ty = 0; ty < 16; ty++) for (int tx = 0; tx < 16; tx++) {
+            uint32_t g = e.m.groundColor(c * 32 + tx * 2, r * 32 + ty * 2);
+            e.acrePx[(r * 16 + ty) * 144 + c * 16 + tx] = g ? meRGBA(g) : EMPTY;
+        }
     e.miniDirty = false;
     e.miniChanged = true;
     e.acreChanged = true;
@@ -22044,8 +22875,8 @@ static void meOverlay(const MapEd &e, int ax, int ay, int w, int h, uint32_t rgb
     int x0 = ax, y0 = ay, x1 = ax + w, y1 = ay + h;
     if (x0 < e.vx) x0 = e.vx;
     if (y0 < e.vy) y0 = e.vy;
-    if (x1 > e.vx + 32) x1 = e.vx + 32;
-    if (y1 > e.vy + 32) y1 = e.vy + 32;
+    if (x1 > e.vx + ME_VW) x1 = e.vx + ME_VW;
+    if (y1 > e.vy + ME_VH) y1 = e.vy + ME_VH;
     if (x1 <= x0 || y1 <= y0) return;
     int px, py, pw, ph;
     meTileRect(e, x0, y0, x1 - x0, y1 - y0, &px, &py, &pw, &ph);
@@ -22064,19 +22895,55 @@ static void meDrawBuildings(const MapEd &e)
     }
 }
 
+// Darkens a 0xRRGGBBAA colour to pct percent of its brightness.
+static inline uint32_t meShade(uint32_t c, int pct)
+{
+    uint32_t r = ((c >> 24) & 255) * pct / 100, g = ((c >> 16) & 255) * pct / 100, b = ((c >> 8) & 255) * pct / 100;
+    return (r << 24) | (g << 16) | (b << 8) | 0xFFu;
+}
+
+// Builds the viewport at screen size. Each tile becomes a sharp block of cell x cell pixels; where two tiles of
+// different colour meet, the edge is darkened so each item's outline shows, and at larger zooms a faint tile grid is
+// added. Only runs when the view or the map changes, so pans and cursor moves stay cheap.
+static void meBuildViewportPicture(MapEd &e, int vw, int vh, int cell)
+{
+    if (!e.vpDisp) e.vpDisp = (uint32_t *)malloc(sizeof(uint32_t) * ME_MAPW * ME_MAPH);
+    if (!e.vpDisp) return;
+    const int W = vw * cell;
+    for (int y = 0; y < vh * cell; y++) {
+        const int ty = y / cell, py = y % cell;
+        uint32_t *row = e.vpDisp + (size_t)y * W;
+        for (int x = 0; x < W; x++) {
+            const int tx = x / cell, px = x % cell;
+            uint32_t c = e.grid[ty * vw + tx];
+            const bool edgeR = px == cell - 1 && tx + 1 < vw && e.grid[ty * vw + tx + 1] != c;
+            const bool edgeB = py == cell - 1 && ty + 1 < vh && e.grid[(ty + 1) * vw + tx] != c;
+            if (cell >= 6 && (edgeR || edgeB)) c = meShade(c, 55);
+            else if (cell >= 10 && (px == cell - 1 || py == cell - 1)) c = meShade(c, 82);
+            row[x] = c;
+        }
+    }
+}
+
 static void meDrawViewport(MapEd &e)
 {
-    int key = e.tab * 8 + e.layer;
+    int key = (e.tab * 2 + e.layer) * 16 + e.zoom;     // unique per tab, layer and zoom (zoom < 16)
+    const int vw = ME_VW, vh = ME_VH;
     bool rebuilt = false;
     if (e.gridDirty || key != e.gridKey) { meRebuildGrid(e); e.gridKey = key; rebuilt = true; }
-    ui_fill(ME_VX - 3, ME_VY - 3, 32 * ME_CELL + 6, 32 * ME_CELL + 6, 0x000000C0u);
-    meDrawPicture(&g_meVpImg, e.grid, 32, 32, rebuilt, ME_VX, ME_VY, ME_CELL);
+    ui_fill(ME_VX - 3, ME_VY - 3, vw * ME_CELL + 6, vh * ME_CELL + 6, 0x000000C0u);
+    if (rebuilt) meBuildViewportPicture(e, vw, vh, ME_CELL);
+    if (e.vpDisp) meDrawPicture(&g_meVpImg[e.zoom], e.vpDisp, vw * ME_CELL, vh * ME_CELL, rebuilt, ME_VX, ME_VY, 1);
+    else meDrawPicture(&g_meVpImg[e.zoom], e.grid, vw, vh, rebuilt, ME_VX, ME_VY, ME_CELL);
     // grid lines: every tile in Items, every terrain tile (2 x 2) in Terrain; acre borders are brighter
     int step = e.tab == ME_TAB_TERRAIN ? 2 : 1;
-    for (int i = 0; i <= 32; i += step) {
-        bool acreEdge = ((e.vx + i) % 32 == 0), acreEdgeY = ((e.vy + i) % 32 == 0);
-        ui_fill(ME_VX + i * ME_CELL, ME_VY, 1, 32 * ME_CELL, acreEdge ? 0xFFFFFF90u : 0x00000028u);
-        ui_fill(ME_VX, ME_VY + i * ME_CELL, 32 * ME_CELL, 1, acreEdgeY ? 0xFFFFFF90u : 0x00000028u);
+    for (int i = 0; i <= vw; i += 1) {
+        const bool acre = (e.vx + i) % 32 == 0;
+        if (acre || (ME_CELL >= 16 && i % step == 0)) ui_fill(ME_VX + i * ME_CELL, ME_VY, acre && ME_CELL >= 6 ? 2 : 1, vh * ME_CELL, acre ? 0xFFFFFFC0u : 0x00000028u);
+    }
+    for (int i = 0; i <= vh; i += 1) {
+        const bool acre = (e.vy + i) % 32 == 0;
+        if (acre || (ME_CELL >= 16 && i % step == 0)) ui_fill(ME_VX, ME_VY + i * ME_CELL, vw * ME_CELL, acre && ME_CELL >= 6 ? 2 : 1, acre ? 0xFFFFFFC0u : 0x00000028u);
     }
     if (e.tab == ME_TAB_BUILDINGS) meDrawBuildings(e);
     int cw = 1, ch = 1;
@@ -22098,36 +22965,419 @@ static void meDrawViewport(MapEd &e)
             meOverlay(e, rx, ry, w, h, 0xFFFFFF38u);
         }
     }
-    if (e.cx >= e.vx && e.cx < e.vx + 32 && e.cy >= e.vy && e.cy < e.vy + 32) {
+    if (e.cx >= e.vx && e.cx < e.vx + vw && e.cy >= e.vy && e.cy < e.vy + vh) {
         int px, py, pw, ph;
         meTileRect(e, e.cx, e.cy, cw, ch, &px, &py, &pw, &ph);
-        ui_outline(px - 1, py - 1, pw + 2, ph + 2, 0x000000FFu);
+        ui_outline(px - 2, py - 2, pw + 4, ph + 4, 0x000000FFu);
+        ui_outline(px - 1, py - 1, pw + 2, ph + 2, 0xFFD040FFu);
         ui_outline(px, py, pw, ph, 0xFFFFFFFFu);
+    }
+    // tile size readout, so zoom levels can be talked about exactly
+    if (e.tab != ME_TAB_ACRES) {
+        char zl[40];
+        snprintf(zl, sizeof(zl), "%d px per tile", ME_CELL);
+        ui_fill(ME_VX + 6, ME_VY + ME_MAPH - 28, 150, 22, 0x000000A0u);
+        ui_text(ME_VX + 12, ME_VY + ME_MAPH - 26, zl, C_DIM, UI_SMALL);
+    }
+}
+
+// ---------------- the 3D view ----------------
+static void me3LoadPrefs(void)
+{
+    g_m3.on = true; g_m3.helpSeen = false;
+    nook_extra::recoverFile(ME3_PREFS);
+    FILE *f = fopen(ME3_PREFS, "r");
+    if (!f) return;
+    char line[64];
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "view3d=", 7)) g_m3.on = line[7] != '0';
+        else if (!strncmp(line, "helpseen=", 9)) g_m3.helpSeen = line[9] == '1';
+    }
+    fclose(f);
+}
+static void me3SavePrefs(void)
+{
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/nookstop", 0777);
+    char data[64];
+    const int n = snprintf(data,sizeof(data),"view3d=%d\nhelpseen=%d\n",g_m3.on?1:0,g_m3.helpSeen?1:0);
+    if (n<=0 || (size_t)n>=sizeof(data) || !nook_extra::replaceFile(ME3_PREFS,data,(size_t)n))
+        uiMessage("Map preferences","The view changed for this session. Check the SD card to save your preference.");
+}
+static void me3ResetCamera(MapEd &e)
+{
+    g_m3.cam.yaw = atan2f(sinf(g_m3.cam.yaw), cosf(g_m3.cam.yaw));    // turn back the short way
+    g_m3.goalYaw = 0; g_m3.goalPitch = map3d::PITCH_MID; g_m3.goalScale = 15;
+    me3LookAt(e.cx + 0.5f, e.cy + 0.5f);
+}
+static void me3Tilt(void)
+{
+    g_m3.goalPitch = g_m3.goalPitch > 1.2f ? map3d::PITCH_MID              // normal -> low -> overhead -> normal
+                   : (g_m3.goalPitch > 0.64f ? map3d::PITCH_LOW : map3d::PITCH_TOP);
+}
+
+// Scrolls just enough to keep a moved cursor away from the edges.
+static void me3Follow(MapEd &e)
+{
+    if (e.cx == g_m3.lastCx && e.cy == g_m3.lastCy) return;
+    g_m3.lastCx = e.cx; g_m3.lastCy = e.cy;
+    map3d::Camera c = g_m3.cam;
+    c.tx = g_m3.goalX; c.tz = g_m3.goalZ; c.yaw = g_m3.goalYaw; c.pitch = g_m3.goalPitch; c.scale = g_m3.goalScale;
+    const map3d::Proj p(c);
+    float h = g_m3.scene.heightAt(e.cx + 0.5f, e.cy + 0.5f);
+    if (h < -50) h = 0;
+    const float sx = p.sx(e.cx + 0.5f, e.cy + 0.5f), sy = p.sy(e.cx + 0.5f, h, e.cy + 0.5f);
+    const float mx = 110, my = 110;
+    float ox = 0, oy = 0;
+    if (sx < ME_VX + mx) ox = sx - (ME_VX + mx);
+    if (sx > ME_VX + ME_MAPW - mx) ox = sx - (ME_VX + ME_MAPW - mx);
+    if (sy < ME_VY + my) oy = sy - (ME_VY + my);
+    if (sy > ME_VY + ME_MAPH - my) oy = sy - (ME_VY + ME_MAPH - my);
+    if (ox == 0 && oy == 0) return;
+    float ax, az, bx, bz;
+    p.unproject(p.mx + ox, p.my + oy, 0, &ax, &az);
+    p.unproject(p.mx, p.my, 0, &bx, &bz);
+    me3LookAt(g_m3.goalX + ax - bx, g_m3.goalZ + az - bz);
+}
+
+// Moves the camera part of the way to its goal and rebuilds the triangles only when something changed.
+static void me3Update(MapEd &e)
+{
+    me3Follow(e);
+    map3d::Camera &c = g_m3.cam;
+    c.x0 = ME_VX; c.y0 = ME_VY; c.w = ME_MAPW; c.h = ME_MAPH;
+    const float a = ui_animOn() ? 0.30f : 1.0f;
+    auto ease = [&](float &v, float goal, float snap) {
+        if (v == goal) return;
+        v += (goal - v) * a;
+        if (fabsf(goal - v) < snap) v = goal;
+        g_m3.sceneDirty = true;
+    };
+    ease(c.tx, g_m3.goalX, 0.05f);
+    ease(c.tz, g_m3.goalZ, 0.05f);
+    ease(c.yaw, g_m3.goalYaw, 0.004f);
+    ease(c.pitch, g_m3.goalPitch, 0.004f);
+    ease(c.scale, g_m3.goalScale, 0.04f);
+    if (g_m3.groundDirty) { map3d::buildGround(g_m3.scene, e.m); g_m3.groundDirty = false; g_m3.sceneDirty = true; }
+    const int key = e.tab == ME_TAB_TERRAIN ? 1 : 0;
+    if (key != g_m3.key) { g_m3.key = key; g_m3.sceneDirty = true; }
+    if (g_m3.sceneDirty) {
+        const map3d::Show show = { e.tab != ME_TAB_TERRAIN };
+        map3d::build(g_m3.scene, e.m, c, show);
+        g_m3.sceneDirty = false;
+    }
+}
+
+static void me3Triangles(const std::vector<map3d::Vtx> &v)
+{
+    if (v.empty()) return;
+    ui_triangles(&v[0].x, &v[0].rgba, (int)sizeof(map3d::Vtx), (int)v.size(), ME_VX, ME_VY, ME_MAPW, ME_MAPH);
+}
+
+// A small name tag, kept inside the map.
+static void me3Tag(float x, float y, const char *s, uint32_t bg, uint32_t fg)
+{
+    char fit[80];
+    ui_textFit(fit, sizeof(fit), s, UI_SMALL, 300);
+    const int w = ui_textW(fit, UI_SMALL) + 16, h = ui_lineH(UI_SMALL) + 6;
+    int px = (int)x - w / 2, py = (int)y - h;
+    px = meClampI(px, ME_VX + 2, ME_VX + ME_MAPW - w - 2);
+    py = meClampI(py, ME_VY + 2, ME_VY + ME_MAPH - h - 2);
+    ui_fill(px, py, w, h, bg);
+    ui_text(px + 8, py + 3, fit, fg, UI_SMALL);
+}
+
+// What the cursor is on, in words.
+static const char *me3CursorName(MapEd &e, char *buf, size_t cap)
+{
+    if (e.tab == ME_TAB_ITEMS) {
+        int rx, ry;
+        if (!e.m.findRoot(e.layer, e.cx, e.cy, &rx, &ry)) return NULL;
+        char nb[96];
+        snprintf(buf, cap, "%s", meItemLabel(mapm::rd16(e.m.itemAt(e.layer, rx, ry)), nb, sizeof(nb)));
+        return buf;
+    }
+    if (e.tab == ME_TAB_TERRAIN) {
+        int tx, ty;
+        if (!mapm::Model::terrFromItem(e.cx, e.cy, &tx, &ty)) return "Outer acre: not editable";
+        snprintf(buf, cap, "Height %u", (unsigned)mapm::rd16(e.m.terrAt(tx, ty) + 0xC));
+        return buf;
+    }
+    return NULL;
+}
+
+static void me3Draw(MapEd &e)
+{
+    me3Update(e);
+    const map3d::Camera &c = g_m3.cam;
+    const map3d::Proj p(c);
+    ui_fill(ME_VX - 3, ME_VY - 3, ME_MAPW + 6, ME_MAPH + 6, 0x000000C0u);
+    ui_fill(ME_VX, ME_VY, ME_MAPW, ME_MAPH, 0x1F5F82FFu);             // sea around the island
+    me3Triangles(g_m3.scene.tris);
+
+    g_m3.over.clear();
+    int cw = 1, ch = 1, ox = e.cx, oy = e.cy;
+    if (e.tab == ME_TAB_TERRAIN) {
+        if (e.radius > 1) {
+            static int16_t cells[1024][2];
+            int tx, ty;
+            if (mapm::Model::terrFromItem(e.cx, e.cy, &tx, &ty)) {
+                const int n = mapm::Model::brushCells(e.radius, tx, ty, cells, 1024);
+                for (int k = 0; k < n; k++)
+                    map3d::outline(g_m3.over, g_m3.scene, c, (cells[k][0] + 16) * 2, (cells[k][1] + 16) * 2, 2, 2, 1.0f, 0xFFFFFF60u, 0xFFFFFF40u);
+            }
+        }
+        cw = ch = 2;
+    } else if (e.tab == ME_TAB_ITEMS) {
+        int rx, ry;
+        if (e.m.findRoot(e.layer, e.cx, e.cy, &rx, &ry)) { mapm::itemDims(e.m.itemAt(e.layer, rx, ry), &cw, &ch); ox = rx; oy = ry; }
+    } else if (e.tab == ME_TAB_BUILDINGS) {
+        map3d::outline(g_m3.over, g_m3.scene, c, (int)e.m.plazaX(), (int)e.m.plazaZ(), 24, 20, 2.0f, 0xFFD0D0C0u,
+                       e.bsel == mapm::BLD_COUNT ? 0xFF606050u : 0u);
+        if (e.bsel < mapm::BLD_COUNT) {
+            const uint8_t *b = e.m.bldAt(e.bsel);
+            if (mapm::rd16(b)) {
+                const map3d::BuildingLook L = map3d::buildingLook(mapm::rd16(b));
+                const int w = (int)L.w + 2, h = (int)L.d + 2;
+                map3d::outline(g_m3.over, g_m3.scene, c, mapm::rd16(b + 2) - w / 2, mapm::rd16(b + 4) - h / 2, w, h, 4.0f, 0xFF3030FFu, 0xFF303040u);
+            }
+        }
+        cw = ch = 0;
+    }
+    if (cw) {
+        map3d::outline(g_m3.over, g_m3.scene, c, ox, oy, cw, ch, 4.0f, 0x000000E0u, 0);
+        map3d::outline(g_m3.over, g_m3.scene, c, ox, oy, cw, ch, 2.0f, 0xFFFFFFFFu, 0xFFFFFF38u);
+    }
+    // a marker above the cursor, so it cannot hide behind trees or cliffs
+    float h = g_m3.scene.heightAt(e.cx + 0.5f, e.cy + 0.5f);
+    if (h < -50) h = 0;
+    const float bob = ui_animOn() ? 3.0f * sinf(ui_frameCount() * 0.12f) : 0.0f;
+    const float mx = p.sx(e.cx + cw * 0.5f + (cw ? 0 : 0.5f), e.cy + ch * 0.5f + (ch ? 0 : 0.5f));
+    float my = p.sy(e.cx + cw * 0.5f, h + 3.4f, e.cy + ch * 0.5f);
+    const float ground = p.sy(e.cx + cw * 0.5f, h, e.cy + ch * 0.5f);
+    if (my > ground - 26) my = ground - 26;                      // never sit on top of the tile it marks
+    my += bob;
+    if (e.tab != ME_TAB_BUILDINGS) {
+        const map3d::Vtx a = { mx - 11, my - 14, 0x102030FFu }, b = { mx + 11, my - 14, 0x102030FFu }, d = { mx, my + 4, 0x102030FFu };
+        const map3d::Vtx a2 = { mx - 7, my - 12, 0xFFE040FFu }, b2 = { mx + 7, my - 12, 0xFFE040FFu }, d2 = { mx, my, 0xFFB020FFu };
+        g_m3.over.push_back(a); g_m3.over.push_back(b); g_m3.over.push_back(d);
+        g_m3.over.push_back(a2); g_m3.over.push_back(b2); g_m3.over.push_back(d2);
+    }
+    me3Triangles(g_m3.over);
+
+    // building names, skipping any that would sit on top of one already drawn
+    if (c.scale >= 6.0f) {
+        float used[mapm::BLD_COUNT + 3][2];
+        int nu = 0;
+        used[nu][0] = mx; used[nu][1] = my - 18; nu++;              // keep clear of the cursor's own tag
+        for (int pass = 0; pass < 2; pass++) for (int i = 0; i < mapm::BLD_COUNT; i++) {
+            if ((i == e.bsel && e.tab == ME_TAB_BUILDINGS) != (pass == 0)) continue;     // the selected one first
+            const uint8_t *b = e.m.bldAt(i);
+            const int id = mapm::rd16(b);
+            if (!id || id == 26 || id == 27) continue;                                     // bridges and inclines: no tag
+            const float x = mapm::rd16(b + 2), z = mapm::rd16(b + 4);
+            float base = g_m3.scene.heightAt(x, z);
+            if (base < -50) base = 0;
+            const map3d::BuildingLook L = map3d::buildingLook(id);
+            const float sx = p.sx(x, z), sy = p.sy(x, base + L.h + L.d * 0.32f + 0.6f, z);
+            if (sx < ME_VX || sx > ME_VX + ME_MAPW || sy < ME_VY + 24 || sy > ME_VY + ME_MAPH) continue;
+            bool clash = false;
+            for (int u = 0; u < nu; u++) if (fabsf(used[u][0] - sx) < 130 && fabsf(used[u][1] - sy) < 24) clash = true;
+            if (clash) continue;
+            used[nu][0] = sx; used[nu][1] = sy; nu++;
+            char houseLabel[64];
+            const char *nm = mapm::buildingName((uint16_t)id);
+            if (id >= 1 && id <= 8 && e.houseLabelValid[id - 1]) {
+                snprintf(houseLabel, sizeof(houseLabel), "%s", e.houseLabels[id - 1]);
+                nm = houseLabel;
+            } else if (id >= 9 && id <= 18 && e.houseLabelValid[8 + id - 9]) {
+                snprintf(houseLabel, sizeof(houseLabel), "%s", e.houseLabels[8 + id - 9]);
+                nm = houseLabel;
+            }
+            const bool sel = pass == 0;
+            me3Tag(sx, sy, nm ? nm : "Building", sel ? 0xD02020F0u : 0x102030C0u, 0xFFFFFFFFu);
+        }
+    }
+    char nb[128];
+    const char *nm = me3CursorName(e, nb, sizeof(nb));
+    if (nm) me3Tag(mx, my - 18, nm, 0xFFF6D8F0u, 0x3A2A10FFu);
+
+    // compass: the arrow points north
+    const int ccx = ME_VX + 34, ccy = ME_VY + 34;
+    ui_fill(ccx - 24, ccy - 24, 48, 48, 0x102030A0u);
+    const map3d::Vtx t = { ccx + sinf(c.yaw) * 19, ccy - cosf(c.yaw) * 19, 0xFF5050FFu };
+    const map3d::Vtx l = { ccx - cosf(c.yaw) * 7, ccy - sinf(c.yaw) * 7, 0xFFFFFFFFu };
+    const map3d::Vtx r = { ccx + cosf(c.yaw) * 7, ccy + sinf(c.yaw) * 7, 0xFFFFFFFFu };
+    g_m3.over.clear();
+    g_m3.over.push_back(t); g_m3.over.push_back(l); g_m3.over.push_back(r);
+    me3Triangles(g_m3.over);
+}
+
+// The part of the island on screen, drawn on the minimap.
+static void me3MiniView(int mx, int my)
+{
+    const map3d::Proj p(g_m3.cam);
+    const float cx[4] = { ME_VX, ME_VX + ME_MAPW, ME_VX + ME_MAPW, ME_VX }, cy[4] = { ME_VY, ME_VY, ME_VY + ME_MAPH, ME_VY + ME_MAPH };
+    float x[4], z[4];
+    for (int i = 0; i < 4; i++) p.unproject(cx[i], cy[i], 0, &x[i], &z[i]);
+    std::vector<map3d::Vtx> v;
+    for (int i = 0; i < 4; i++) {
+        const int j = (i + 1) & 3;
+        const float ax = mx + x[i], ay = my + z[i], bx = mx + x[j], by = my + z[j];
+        float dx = bx - ax, dy = by - ay;
+        const float len = sqrtf(dx * dx + dy * dy);
+        if (len < 0.01f) continue;
+        const float ux = -dy / len, uy = dx / len;
+        const map3d::Vtx a = { ax + ux, ay + uy, 0xFFFFFFFFu }, b = { bx + ux, by + uy, 0xFFFFFFFFu },
+                         c = { bx - ux, by - uy, 0xFFFFFFFFu }, d = { ax - ux, ay - uy, 0xFFFFFFFFu };
+        v.push_back(a); v.push_back(b); v.push_back(c); v.push_back(a); v.push_back(c); v.push_back(d);
+    }
+    if (!v.empty()) ui_triangles(&v[0].x, &v[0].rgba, (int)sizeof(map3d::Vtx), (int)v.size(), mx, my, mapm::ABS_W, mapm::ABS_H);
+}
+
+// ---------------- camera buttons, "go to" and help ----------------
+enum { M3B_LEFT, M3B_RIGHT, M3B_TILT, M3B_VIEW, M3B_GOTO, M3B_HELP, M3B_COUNT };
+static bool me3ButtonRect(const MapEd &e, int i, int *x, int *y, int *w, int *h)
+{
+    if (e.tab == ME_TAB_ACRES) return false;
+    if (!g_m3.on && i < M3B_VIEW) return false;
+    static const int W[M3B_COUNT] = { 64, 64, 64, 64, 84, 48 };
+    int right = ME_VX + ME_MAPW - 8;
+    for (int k = M3B_COUNT - 1; k >= i; k--) right -= W[k] + (k < M3B_COUNT - 1 ? 6 : 0);
+    *x = right; *y = ME_VY + 8; *w = W[i]; *h = 46;
+    return true;
+}
+static void me3DrawButtons(const MapEd &e)
+{
+    const char *label[M3B_COUNT] = { "< Spin", "Spin >", "Tilt", g_m3.on ? "2D" : "3D", "Go to...", "?" };
+    for (int i = 0; i < M3B_COUNT; i++) {
+        int x, y, w, h;
+        if (me3ButtonRect(e, i, &x, &y, &w, &h)) ui_button(x, y, w, h, label[i], C_PANEL2, C_TEXT, UI_SMALL);
+    }
+}
+
+struct Me3Place { int x, y, slot; char name[48]; };
+struct Me3Places { Me3Place p[mapm::BLD_COUNT + 1]; int n; };
+static void me3PlaceLabel(int i, char *a, size_t ac, char *b, size_t bc, char *c, size_t cc, void *vp)
+{
+    const Me3Place &q = ((Me3Places *)vp)->p[i];
+    char lab[8];
+    meAcreLabel(q.x, q.y, lab, sizeof(lab));
+    snprintf(a, ac, "%s", q.name);
+    snprintf(b, bc, "Acre %s", lab);
+    (void)c; (void)cc;
+}
+static void meSelectBuilding(MapEd &e, int i);
+static void me3GoTo(MapEd &e)
+{
+    static Me3Places l;
+    l.n = 0;
+    Me3Place &pz = l.p[l.n++];
+    pz.x = (int)e.m.plazaX() + 12; pz.y = (int)e.m.plazaZ() + 10; pz.slot = mapm::BLD_COUNT;
+    snprintf(pz.name, sizeof(pz.name), "Town plaza");
+    for (int i = 0; i < mapm::BLD_COUNT; i++) {
+        const uint8_t *b = e.m.bldAt(i);
+        const int id = mapm::rd16(b);
+        if (!id || id == 26 || id == 27) continue;
+        Me3Place &q = l.p[l.n++];
+        q.x = mapm::rd16(b + 2); q.y = mapm::rd16(b + 4); q.slot = i;
+        const char *nm = mapm::buildingName((uint16_t)id);
+        snprintf(q.name, sizeof(q.name), "%s", nm ? nm : "Building");
+    }
+    const int r = mePickList("Go to a place", "Jumps the view there. Nothing is changed.", l.n, me3PlaceLabel, &l, 0, true);
+    if (r < 0) return;
+    if (e.tab == ME_TAB_ACRES) e.tab = ME_TAB_ITEMS;
+    if (e.tab == ME_TAB_BUILDINGS) { e.grab = false; meSelectBuilding(e, l.p[r].slot); }
+    else {
+        e.cx = l.p[r].x; e.cy = l.p[r].y;
+        meClampCursor(e);
+        meCenterOn(e, e.cx, e.cy);
+    }
+}
+
+static void me3Help(void)
+{
+    static const char *const rows[][2] = {
+        { "Look around", "Drag the map with one finger" },
+        { "Zoom", "Pinch, or right stick up and down" },
+        { "Turn the island", "Twist two fingers, or right stick left and right" },
+        { "Tilt the camera", "Tilt button, or hold ZL and use the right stick" },
+        { "Move the cursor", "D-pad or left stick (ZL: faster)" },
+        { "Use the tool", "A, or tap the selected tile again" },
+        { "Erase / choose", "Y erases, X chooses what to place" },
+        { "Undo / redo", "Minus to undo, ZL + Minus to redo" },
+        { "Jump somewhere", "Go to... button, or tap the small map" },
+        { "Docked play", "Press + for view, Go to and camera options" },
+    };
+    const int n = (int)(sizeof(rows) / sizeof(rows[0]));
+    bool first = true;
+    while (appletMainLoop()) {
+        ui_beginFrame("Map", "A or B: close");
+        ui_bannerStyled(UI_ICON_MAP, "How to use the map", "Choose Save to review changes before writing.",0x203F32FFu,0xFFF4DFFFu);
+        ui_roundRect(120,182,1040,n*40+24,24,C_PANEL | 255u);
+        for (int i = 0; i < n; i++) {
+            ui_text(148, 194 + i * 40, rows[i][0], C_ACCENT, UI_NORMAL);
+            const int sz = ui_textW(rows[i][1],UI_NORMAL)>704 ? UI_SMALL : UI_NORMAL;
+            ui_text(430,194+i*40,rows[i][1],C_TEXT,sz);
+        }
+        ui_button(540, 612, 200, 52, "Got it", C_ACCENTD, C_TEXT, UI_NORMAL);
+        ui_endFrame();
+        const uint32_t k = uiKeys();
+        if (!first && ((k & (K_A | K_B | K_PLUS)) || tapIn(540, 612, 200, 52))) break;
+        first = false;
+    }
+}
+
+static void me3ToggleView(MapEd &e)
+{
+    g_m3.on = !g_m3.on;
+    me3SavePrefs();
+    if (g_m3.on) { me3LookAt(e.cx + 0.5f, e.cy + 0.5f); g_m3.groundDirty = true; }
+    else { e.gridDirty = true; meCenterOn(e, e.cx, e.cy); }
+}
+
+static void me3Button(MapEd &e, int b)
+{
+    switch (b) {
+    case M3B_LEFT:  g_m3.goalYaw -= map3d::PI / 4; break;
+    case M3B_RIGHT: g_m3.goalYaw += map3d::PI / 4; break;
+    case M3B_TILT:  me3Tilt(); break;
+    case M3B_VIEW:  me3ToggleView(e); break;
+    case M3B_GOTO:  me3GoTo(e); break;
+    case M3B_HELP:  me3Help(); break;
     }
 }
 
 static void meDrawAcres(MapEd &e)
 {
-    const int x0 = ME_VX, y0 = ME_VY + 32, cw = 64;
-    ui_fill(x0 - 3, y0 - 3, 9 * cw + 6, 8 * cw + 6, 0x000000C0u);
-    meDrawPicture(&g_meAcreImg, e.acrePx, 72, 64, e.acreChanged, x0, y0, 8);
+    const int x0 = ME_ACRE_X0, y0 = ME_ACRE_Y0, cw = ME_ACRE_W, ch = ME_ACRE_H;
+    ui_fill(x0 - 3, y0 - 3, ME_ACRE_COLS * cw + 6, ME_ACRE_ROWS * ch + 6, 0x000000C0u);
+    if (g_meAcreImg == -2) g_meAcreImg = ui_imageCreate(e.acrePx, 144, 128);
+    else if (g_meAcreImg >= 0 && e.acreChanged) ui_imageUpdate(g_meAcreImg, e.acrePx, 144, 128);
+    if (g_meAcreImg >= 0) ui_imageDraw(g_meAcreImg, x0, y0, ME_ACRE_COLS * cw, ME_ACRE_ROWS * ch);
+    else meFillRuns(e.acrePx, 144, 128, x0, y0, 4);
     e.acreChanged = false;
-    for (int r = 0; r < 8; r++) for (int c = 0; c < 9; c++) {
+    int ac = e.cx / 32, ar = e.cy / 32;
+    ac = meClampI(ac, 0, 8); ar = meClampI(ar, 0, 7);
+    ui_fill(x0 + ac * cw, y0 + ar * ch, cw, ch, 0xFFFFFF38u);          // the selected acre, tinted
+    for (int r = 0; r < ME_ACRE_ROWS; r++) for (int c = 0; c < ME_ACRE_COLS; c++) {
         char lab[8];
         snprintf(lab, sizeof(lab), "%c%d", 'A' + c, r + 1);
-        ui_text(x0 + c * cw + 4, y0 + r * cw + 2, lab, 0xFFFFFFFFu, UI_SMALL);
+        const int lx = x0 + c * cw + 3, ly = y0 + r * ch + 3;
+        ui_fill(lx - 2, ly - 1, 38, 22, 0x000000B0u);                  // dark chip so the label reads on any colour
+        ui_text(lx, ly, lab, 0xFFFFFFFFu, UI_SMALL);
     }
-    for (int i = 0; i <= 9; i++) ui_fill(x0 + i * cw, y0, 1, 8 * cw, 0x00000070u);
-    for (int i = 0; i <= 8; i++) ui_fill(x0, y0 + i * cw, 9 * cw, 1, 0x00000070u);
-    int ac = e.cx / 32, ar = e.cy / 32;
-    ui_outline(x0 + ac * cw, y0 + ar * cw, cw, cw, 0x000000FFu);
-    ui_outline(x0 + ac * cw + 2, y0 + ar * cw + 2, cw - 4, cw - 4, 0xFFFFFFFFu);
+    for (int i = 0; i <= ME_ACRE_COLS; i++) ui_fill(x0 + i * cw, y0, 2, ME_ACRE_ROWS * ch, 0x000000C0u);
+    for (int i = 0; i <= ME_ACRE_ROWS; i++) ui_fill(x0, y0 + i * ch, ME_ACRE_COLS * cw, 2, 0x000000C0u);
+    ui_outline(x0 + ac * cw, y0 + ar * ch, cw, ch, 0x000000FFu);
+    ui_outline(x0 + ac * cw + 1, y0 + ar * ch + 1, cw - 2, ch - 2, 0xFFFFFFFFu);
+    ui_outline(x0 + ac * cw + 3, y0 + ar * ch + 3, cw - 6, ch - 6, 0xFFD040FFu);
 }
 
 static void meDrawMini(MapEd &e)
 {
     if (e.miniDirty) meRebuildMini(e);
-    const int mx = ME_RX, my = 126;
+    const int mx = ME_RX, my = ME_VY;
     ui_fill(mx - 2, my - 2, 288 + 4, 256 + 4, 0x000000C0u);
     if (e.miniPx) meDrawPicture(&g_meMiniImg, e.miniPx, 288, 256, e.miniChanged, mx, my, 1);
     e.miniChanged = false;
@@ -22138,7 +23388,8 @@ static void meDrawMini(MapEd &e)
             ui_fill(mx + mapm::rd16(b + 2) - 2, my + mapm::rd16(b + 4) - 2, 4, 4, i == e.bsel ? 0xFF3030FFu : 0xFFE020FFu);
         }
     }
-    if (e.tab != ME_TAB_ACRES) ui_outline(mx + e.vx, my + e.vy, 32, 32, 0xFFFFFFFFu);
+    if (me3Active(e)) me3MiniView(mx, my);
+    else if (e.tab != ME_TAB_ACRES) ui_outline(mx + e.vx, my + e.vy, ME_VW, ME_VH, 0xFFFFFFFFu);
     ui_fill(mx + e.cx - 1, my + e.cy - 1, 3, 3, 0xFF0000FFu);
 }
 
@@ -22147,35 +23398,27 @@ struct MeBtn { const char *label; int act; bool on; };
 static void meButtons(MapEd &e, MeBtn *b, int *n)
 {
     int k = 0;
-    bool dirty = e.m.dirty();
     switch (e.tab) {
     case ME_TAB_ITEMS:
-        b[k++] = { "Place (A)", ME_ACT_PRIMARY, true };      b[k++] = { "Delete (Y)", ME_ACT_DELETE, true };
-        b[k++] = { "Pick item (X)", ME_ACT_PICK, true };     b[k++] = { "Turn (ZR)", ME_ACT_ROTATE, true };
-        b[k++] = { "Copy (L3)", ME_ACT_COPY, true };         b[k++] = { "Details (R3)", ME_ACT_DETAILS, true };
-        b[k++] = { e.layer ? "Layer: top" : "Layer: ground", ME_ACT_LAYER, true };
-        b[k++] = { "Undo (-)", ME_ACT_UNDO, e.m.canUndo() };
+        b[k++] = { "Place", ME_ACT_PRIMARY, true };    b[k++] = { "Erase", ME_ACT_DELETE, true };
+        b[k++] = { "Choose", ME_ACT_PICK, true };      b[k++] = { "Turn", ME_ACT_ROTATE, true };
+        b[k++] = { "Copy", ME_ACT_COPY, true };        b[k++] = { "Details", ME_ACT_DETAILS, true };
+        b[k++] = { e.layer ? "Top layer" : "Ground", ME_ACT_LAYER, true };
         break;
     case ME_TAB_BUILDINGS:
-        b[k++] = { "Edit (A)", ME_ACT_PRIMARY, true };       b[k++] = { "Remove (Y)", ME_ACT_DELETE, e.bsel < mapm::BLD_COUNT };
-        b[k++] = { "Add (X)", ME_ACT_PICK, true };           b[k++] = { e.grab ? "Moving: ON (ZR)" : "Move (ZR)", ME_ACT_ROTATE, true };
+        b[k++] = { "Edit", ME_ACT_PRIMARY, true };     b[k++] = { "Remove", ME_ACT_DELETE, e.bsel < mapm::BLD_COUNT };
+        b[k++] = { "Add", ME_ACT_PICK, true };         b[k++] = { e.grab ? "Done" : "Move", ME_ACT_ROTATE, true };
         break;
     case ME_TAB_TERRAIN:
-        b[k++] = { "Paint (A)", ME_ACT_PRIMARY, true };      b[k++] = { "Clear (Y)", ME_ACT_DELETE, true };
-        b[k++] = { "Brush (X)", ME_ACT_PICK, true };         b[k++] = { "Turn (ZR)", ME_ACT_ROTATE, true };
-        b[k++] = { "Copy (L3)", ME_ACT_COPY, true };         b[k++] = { "Size (R3)", ME_ACT_RADIUS, true };
-        b[k++] = { "Paint: next", ME_ACT_MODE, true };
-        b[k++] = { "Undo (-)", ME_ACT_UNDO, e.m.canUndo() };
+        b[k++] = { "Paint", ME_ACT_PRIMARY, true };    b[k++] = { "Clear", ME_ACT_DELETE, true };
+        b[k++] = { "Brush", ME_ACT_PICK, true };       b[k++] = { "Turn", ME_ACT_ROTATE, true };
+        b[k++] = { "Copy", ME_ACT_COPY, true };        b[k++] = { "Size", ME_ACT_RADIUS, true };
+        b[k++] = { "Paint on", ME_ACT_MODE, true };
         break;
     default:
-        b[k++] = { "Change type (A)", ME_ACT_PRIMARY, true };
-        b[k++] = { "Undo (-)", ME_ACT_UNDO, e.m.canUndo() };
+        b[k++] = { "Change", ME_ACT_PRIMARY, true };
         break;
     }
-    if (e.tab == ME_TAB_BUILDINGS) b[k++] = { "Undo (-)", ME_ACT_UNDO, e.m.canUndo() };
-    b[k++] = { "Menu (+)", ME_ACT_MENU, true };
-    b[k++] = { dirty ? "Save changes" : "Save", ME_ACT_SAVE, dirty };
-    b[k++] = { "Back (B)", ME_ACT_BACK, true };
     *n = k;
 }
 
@@ -22184,13 +23427,14 @@ static const char *const ME_PAINT_NAME[4] = { "everything", "ground only", "road
 // Button position for index i (shared by drawing and touch).
 static void meBtnRect(const MapEd &e, int i, int *x, int *y)
 {
-    int by0 = e.tab == ME_TAB_BUILDINGS ? 534 : 396;
-    *x = ME_RX + (i % 4) * 158; *y = by0 + (i / 4) * 52;
+    (void)e;
+    *x = 16 + i * 118; *y = 612;
 }
 
 static void meDrawInfo(MapEd &e)
 {
-    const int x = 924, y = 126, w = 328, h = 256;
+    const bool hasList = e.tab == ME_TAB_ITEMS || e.tab == ME_TAB_BUILDINGS;
+    const int x = ME_RX, y = 344, w = 288, h = hasList ? 146 : 256;
     ui_panel(x, y, w, h, NULL);
     int ty = y + 10;
     char a[160], nb[96], fit[120];
@@ -22207,16 +23451,14 @@ static void meDrawInfo(MapEd &e)
             uint16_t id = mapm::itemDisplayId(t);
             ME_LINE(meItemLabel(id, nb, sizeof(nb)), C_TEXT);
             if (id != mapm::ID_NONE) {
-                snprintf(a, sizeof(a), "Item number %u", (unsigned)id); ME_LINE(a, C_DIM);
-                if (mapm::itemIsExt(t)) {
+                                if (mapm::itemIsExt(t)) {
                     int rx, ry;
                     bool owned = e.m.findRoot(e.layer, e.cx, e.cy, &rx, &ry);
                     if (owned) snprintf(a, sizeof(a), "Part of the item at %d, %d", rx, ry);
                     else snprintf(a, sizeof(a), "Leftover piece of a larger item");
                     ME_LINE(a, owned ? C_DIM : C_WARN);
                 } else {
-                    snprintf(a, sizeof(a), "Amount %u   Uses %u", (unsigned)mapm::rd16(t + 4), (unsigned)mapm::rd16(t + 6)); ME_LINE(a, C_DIM);
-                    int w2, h2; mapm::itemDims(t, &w2, &h2);
+                                        int w2, h2; mapm::itemDims(t, &w2, &h2);
                     snprintf(a, sizeof(a), "Size %d x %d tiles   Facing %d", w2, h2, t[2] & 3); ME_LINE(a, C_DIM);
                 }
             }
@@ -22224,7 +23466,7 @@ static void meDrawInfo(MapEd &e)
                 ME_LINE("Nothing under it: the game may drop it.", C_WARN);
         }
         char bn[96];
-        snprintf(a, sizeof(a), "Placing: %s", e.brushSet ? meItemLabel(mapm::rd16(e.brush), bn, sizeof(bn)) : "(press X to pick)");
+        snprintf(a, sizeof(a), "Placing: %s", e.brushSet ? meItemLabel(mapm::rd16(e.brush), bn, sizeof(bn)) : "tap Choose");
         ty += 4; ME_LINE(a, C_WARN);
         snprintf(a, sizeof(a), "Layer: %s", e.layer ? "top (on tables, etc.)" : "ground"); ME_LINE(a, C_DIM);
     } else if (e.tab == ME_TAB_TERRAIN) {
@@ -22258,28 +23500,31 @@ static void meDrawInfo(MapEd &e)
                 snprintf(a, sizeof(a), "Direction %u   ID %u", (unsigned)b[6], (unsigned)mapm::rd16(b + 0xC)); ME_LINE(a, C_DIM);
             }
         }
-        ty += 4;
-        if (e.grab) { ME_LINE("MOVING: the D-pad moves it.", C_WARN); ME_LINE("Press ZR or B when done.", C_WARN); }
-        else { ME_LINE("D-pad: look around", C_DIM); ME_LINE("Press ZR to move this one.", C_DIM); }
+        if (e.grab) ME_LINE("MOVING: use the D-pad", C_WARN);
         snprintf(a, sizeof(a), "%d of %d slots used", e.m.bldUsed(), mapm::BLD_COUNT); ME_LINE(a, C_DIM);
     } else {
         int col = e.cx / 32, row = e.cy / 32;
         uint16_t id = e.m.acre(col, row);
         snprintf(a, sizeof(a), "Acre %s", ac); ME_LINE(a, C_ACCENT);
         const char *nm = mapm::acreName(id);
-        snprintf(a, sizeof(a), "%s", nm ? nm : "Not in the list"); ME_LINE(a, C_TEXT);
-        snprintf(a, sizeof(a), "Acre number %u", (unsigned)id); ME_LINE(a, C_DIM);
+        char plain[72];
+        if (nm) meAcreFriendly(nm, plain, sizeof(plain));
+        else snprintf(plain, sizeof(plain), "Unknown ground type");
+        ME_LINE(plain, C_TEXT);
         ty += 4;
-        ME_LINE("Only pick acre types that", C_DIM);
-        ME_LINE("appear on a normal island.", C_DIM);
+        ME_LINE("Tap Change to pick another.", C_DIM);
     }
 #undef ME_LINE
-    if (e.msgFrames > 0) { ui_textBox(x + 12, y + h - 50, mw, e.msg, C_WARN, UI_SMALL, 2); e.msgFrames--; }
+    if (e.msgFrames > 0) {                        // a short message over the bottom of the map
+        ui_panel(ME_VX + 12, ME_VY + ME_MAPH - 76, 520, 64, NULL);
+        ui_textBox(ME_VX + 26, ME_VY + ME_MAPH - 68, 492, e.msg, C_WARN, UI_SMALL, 2);
+        e.msgFrames--;
+    }
 }
 
 static void meDrawBuildingList(MapEd &e)
 {
-    const int x = ME_RX, y = 392, w = 632, rh = 42, pitch = 46;
+    const int x = ME_RX, y = 496, w = 288, rh = 32, pitch = 36;
     int n = mapm::BLD_COUNT + 1, top = e.bsel - 1;
     top = meClampI(top, 0, n - 3);
     for (int r = 0; r < 3; r++) {
@@ -22296,36 +23541,56 @@ static void meDrawBuildingList(MapEd &e)
             snprintf(a, sizeof(a), "%d. %s", i + 1, nm ? nm : "Unknown building");
             if (t) snprintf(s, sizeof(s), "%u, %u", (unsigned)mapm::rd16(b + 2), (unsigned)mapm::rd16(b + 4));
         }
-        ui_listRow(x, y + r * pitch, w - 16, rh, -1, a, NULL, s, C_ACCENT, i == e.bsel, false);
+        char fit[96];
+        ui_textFit(fit, sizeof(fit), a, UI_SMALL, w - 40);
+        ui_button(x, y + r * pitch, w - 16, rh, fit, i == e.bsel ? C_ACCENTD : C_PANEL2, C_TEXT, UI_SMALL);
     }
     scrollBar(x + w - 10, y, 3 * pitch - 4, top, 3, n, false);
 }
 
 static void meDraw(MapEd &e)
 {
-    static const char *const FOOT[ME_TABS] = {
-        "D-pad: move   A: place   Y: delete   X: pick item   ZR: turn   L/R: tabs   -: undo   +: menu",
-        "D-pad: look   A: edit   ZR: move it   X: add   Y: remove   L3/R3: next   L/R: tabs   +: menu",
-        "D-pad: move   A: paint (hold to draw)   Y: clear   X: brush   R3: size   L/R: tabs   +: menu",
-        "D-pad: choose an acre   A: change its type   L/R: tabs   -: undo   +: menu" };
     ui_setCrumb("Map");
-    ui_beginFrame("Map", e.grab && e.tab == ME_TAB_BUILDINGS ? "D-pad: move the building   ZL: faster   ZR or B: done moving" : FOOT[e.tab]);
-    for (int i = 0; i < ME_TABS; i++) ui_chip(ME_RX + i * 158, 80, 150, 38, ME_TAB_NAME[i], i == e.tab);
+    ui_beginFrame("Map", e.grab && e.tab == ME_TAB_BUILDINGS ? "D-pad: move the building   ZL: faster   B: done"
+                  : (me3Active(e) ? "A: use   -: undo   +: menu   L/R: mode   Right stick: turn and zoom   Drag, pinch or twist"
+                                  : "A: use   -: undo   +: menu   L/R: mode   Right stick: zoom   Drag or pinch the map"));
+    drawBackButton("Back");
+    static const int symbols[ME_TABS]={UI_ICON_CAT_ALL,UI_ICON_HOUSES,UI_ICON_FIELD_ITEMS,UI_ICON_MAP};
+    for (int i=0;i<ME_TABS;i++) {
+        int y=80+i*76;
+        ui_button(16,y,140,64,"",i==e.tab?C_ACCENTD:C_PANEL2,C_TEXT,UI_SMALL);
+        ui_iconDraw(symbols[i],24,y+12,40,0xFFFFFFFFu);
+        int size=ui_textW(ME_TAB_NAME[i],UI_NORMAL)>84 ? UI_SMALL : UI_NORMAL;
+        char tabFit[32]; ui_textFit(tabFit,sizeof(tabFit),ME_TAB_NAME[i],size,82); ui_text(66,y+(64-ui_lineH(size))/2,tabFit,C_TEXT,size);
+    }
+    ui_button(16, 396, 140, 56, "Menu", C_PANEL2, C_TEXT, UI_NORMAL);
+    ui_button(16, 472, 140, 56, "Zoom in", C_PANEL2, (me3Active(e) ? g_m3.goalScale < map3d::SCALE_MAX : e.zoom < ME_ZOOMS - 1) ? C_TEXT : C_DIM, UI_NORMAL);
+    ui_button(16, 536, 140, 56, "Zoom out", C_PANEL2, (me3Active(e) ? g_m3.goalScale > map3d::SCALE_MIN : e.zoom > ME_ZOOM_MIN) ? C_TEXT : C_DIM, UI_NORMAL);
     if (e.tab == ME_TAB_ACRES) {
         if (e.miniDirty) meRebuildMini(e);
         meDrawAcres(e);
-    } else meDrawViewport(e);
+    } else if (me3Active(e)) me3Draw(e);
+    else meDrawViewport(e);
+    me3DrawButtons(e);
     meDrawMini(e);
     meDrawInfo(e);
     if (e.tab == ME_TAB_BUILDINGS) meDrawBuildingList(e);
+    if (e.tab == ME_TAB_ITEMS)
+        for (int i = 0; i < e.nRecent; i++) {
+            char nb[96], fit[96];
+            ui_textFit(fit, sizeof(fit), meItemLabel(mapm::rd16(e.recent[i]), nb, sizeof(nb)), UI_SMALL, 264);
+            ui_button(ME_RX, 496 + i * 36, 288, 32, fit, C_PANEL2, C_TEXT, UI_SMALL);
+        }
     MeBtn b[12]; int nb;
     meButtons(e, b, &nb);
     for (int i = 0; i < nb; i++) {
         int bx, by; meBtnRect(e, i, &bx, &by);
-        uint32_t bg = !b[i].on ? C_PANEL2 : (b[i].act == ME_ACT_SAVE ? C_WARN : ((b[i].act == ME_ACT_PRIMARY || (b[i].act == ME_ACT_ROTATE && e.grab && e.tab == ME_TAB_BUILDINGS)) ? C_ACCENTD : C_PANEL2));
-        uint32_t fg = !b[i].on ? C_DIM : (b[i].act == ME_ACT_SAVE ? C_BG : C_TEXT);
-        ui_button(bx, by, 150, 46, b[i].label, bg, fg, UI_SMALL);
+        const bool hot = b[i].act == ME_ACT_PRIMARY || (b[i].act == ME_ACT_ROTATE && e.grab && e.tab == ME_TAB_BUILDINGS);
+        ui_button(bx, by, 110, 52, b[i].label, b[i].on && hot ? C_ACCENTD : C_PANEL2, b[i].on ? C_TEXT : C_DIM, UI_SMALL);
     }
+    ui_button(852, 612, 110, 52, "Undo", C_PANEL2, e.m.canUndo() ? C_TEXT : C_DIM, UI_NORMAL);
+    ui_button(970, 612, 110, 52, "Redo", C_PANEL2, e.m.canRedo() ? C_TEXT : C_DIM, UI_NORMAL);
+    ui_button(1096, 612, 168, 52, "Save", e.m.dirty() ? C_WARN : C_PANEL2, e.m.dirty() ? C_BG : C_DIM, UI_NORMAL);
     ui_endFrame();
 }
 
@@ -22358,7 +23623,17 @@ static bool meSave(MapEd &e)
                  un, un == 1 ? "" : "s", ux, uy);
         if (!uiConfirmEx("Items without support", t, "Save anyway", "Go back")) return true;
     }
-    if (!uiConfirmEx("Save the map?", "Write your map changes to the save?\nA backup is made first. The save is checked after writing, and your original is put back if anything is wrong.",
+    size_t changedBytes = 0;
+    for (int i = 0; i < n; i++)
+        for (uint32_t b = 0; b < s[i].len; b += 8) {
+            const uint32_t len = s[i].len - b < 8 ? s[i].len - b : 8;
+            if (memcmp(e.c.dec + s[i].off + b, e.m.at(s[i].off) + b, len)) changedBytes += 8;
+        }
+    char summary[320];
+    snprintf(summary, sizeof(summary), "About %lu map entries in %d area%s will change.\nA backup is made first. The save is checked after writing.",
+             (unsigned long)(changedBytes / 8), n, n == 1 ? "" : "s");
+    softenBackup(summary);
+    if (!uiConfirmEx("Save the map?", summary,
                      "Save", "Cancel"))
         return true;
     ui_consoleClear();
@@ -22842,7 +24117,7 @@ static void meAcreChange(MapEd &e)
         if (!uiConfirmEx("Change acre types?", "Only pick acre types that belong on a normal island. A wrong acre can stop the island from loading.\nA backup is made when you save.", "Continue", "Cancel")) return;
         warned = true;
     }
-    int id = mePickName("Acre type", MAP_ACRE_NAMES, MAP_ACRE_NAME_COUNT, e.m.acre(col, row));
+    int id = mePickAcre("Choose this part of the island", e.m.acre(col, row));
     if (id < 0 || id == e.m.acre(col, row)) return;
     e.m.beginAction();
     e.m.setAcre(col, row, (uint16_t)id);
@@ -22851,7 +24126,7 @@ static void meAcreChange(MapEd &e)
 
 // ---------------- menu ----------------
 enum { MM_SAVE, MM_UNDO, MM_LAYER, MM_REMOVE, MM_WATER, MM_REPLACE, MM_FIND, MM_FINDNEXT, MM_OPTIONS, MM_TERRAIN, MM_FILES,
-       MM_TEMPLATE, MM_CLOSE, MM_COUNT };
+       MM_TEMPLATE, MM_VIEW, MM_GOTO, MM_TILT, MM_CAMRESET, MM_HELP, MM_CLOSE, MM_COUNT };
 static void meMenuLabel(int i, char *a, size_t ac, char *b, size_t bc, char *c, size_t cc, void *vp)
 {
     MapEd *e = (MapEd *)vp;
@@ -22869,6 +24144,11 @@ static void meMenuLabel(int i, char *a, size_t ac, char *b, size_t bc, char *c, 
     case MM_TERRAIN: snprintf(a, ac, "Terrain tools..."); snprintf(b, bc, "Fill the island, flatten cliffs"); break;
     case MM_FILES: snprintf(a, ac, "Share map files with the SD card..."); snprintf(b, bc, "Export or import supported map files"); break;
     case MM_TEMPLATE: snprintf(a, ac, "Island layout numbers..."); snprintf(b, bc, "Advanced: leave alone unless you know them"); break;
+    case MM_VIEW: snprintf(a, ac, "Switch between 3D and flat view"); snprintf(c, cc, "%s", g_m3.on ? "3D" : "flat"); break;
+    case MM_GOTO: snprintf(a, ac, "Go to a building or the plaza..."); break;
+    case MM_TILT: snprintf(a, ac, "Tilt the 3D camera"); snprintf(b, bc, "Low, medium or from above"); break;
+    case MM_CAMRESET: snprintf(a, ac, "Reset the 3D camera"); snprintf(b, bc, "North up, normal tilt and zoom"); break;
+    case MM_HELP: snprintf(a, ac, "Controls and help"); break;
     default: snprintf(a, ac, "Close the map"); break;
     }
 }
@@ -22976,7 +24256,7 @@ static void meFindNext(MapEd &e)
 // Returns true when the editor should close.
 static bool meMenu(MapEd &e)
 {
-    int r = mePickList("Map menu", "Choose what to do.", MM_COUNT, meMenuLabel, &e, 0, false);
+    int r = mePickList("Map menu", "Choose what to do. L/R: page.", MM_COUNT, meMenuLabel, &e, 0, false);
     switch (r) {
     case MM_SAVE: return !meSave(e);
     case MM_UNDO: if (e.m.undo()) meDirty(e); else meSay(e, "Nothing to undo."); break;
@@ -23000,6 +24280,11 @@ static bool meMenu(MapEd &e)
     case MM_TERRAIN: meTerrainTools(e); break;
     case MM_FILES: meFiles(e); break;
     case MM_TEMPLATE: meTemplateIds(e); break;
+    case MM_VIEW: me3ToggleView(e); break;
+    case MM_GOTO: me3GoTo(e); break;
+    case MM_TILT: me3Tilt(); break;
+    case MM_CAMRESET: me3ResetCamera(e); break;
+    case MM_HELP: me3Help(); break;
     case MM_CLOSE: return true;
     default: break;
     }
@@ -23019,9 +24304,79 @@ static void meSetTab(MapEd &e, int t)
     meDirty(e);
 }
 
+static void meRememberBrush(MapEd &e)
+{
+    if (!e.brushSet) return;
+    int at = 0;
+    while (at < e.nRecent && memcmp(e.recent[at], e.brush, 8)) at++;
+    if (at == e.nRecent && e.nRecent < 3) e.nRecent++;
+    if (at > 2) at = 2;
+    for (int i = at; i > 0; i--) memcpy(e.recent[i], e.recent[i - 1], 8);
+    memcpy(e.recent[0], e.brush, 8);
+}
+
+// Drag pans, two fingers zoom. Returns nothing: taps are still handled by the caller.
+static void meGestures(MapEd &e)
+{
+    static int lastX = 0, lastY = 0, accX = 0, accY = 0, pinch = 0;
+    static bool active = false;
+    static float twist = 0, lastPx = 0, lastPy = 0;
+    static bool twisting = false;
+    HidTouchScreenState ts;
+    if (hidGetTouchScreenStates(&ts, 1) > 0 && ts.count >= 2) {
+        const float dx = (float)((int)ts.touches[0].x - (int)ts.touches[1].x);
+        const float dy = (float)((int)ts.touches[0].y - (int)ts.touches[1].y);
+        const int d = (int)sqrtf(dx * dx + dy * dy);
+        if (me3Active(e)) {                        // pinch zooms smoothly, twisting turns the island
+            const float ang = atan2f(dy, dx);
+            if (twisting && pinch > 0) {
+                float da = ang - twist;
+                while (da > map3d::PI) da -= 2 * map3d::PI;
+                while (da < -map3d::PI) da += 2 * map3d::PI;
+                if (fabsf(da) < 0.5f) g_m3.goalYaw += da;         // a jump means the fingers swapped order
+                if (d > 20) me3Scale((float)d / (float)pinch);
+            }
+            twist = ang; twisting = true; pinch = d > 0 ? d : 1;
+        }
+        else if (!pinch) pinch = d;
+        else if (d > pinch * 5 / 4) { meZoom(e, 1); pinch = d; }
+        else if (d < pinch * 4 / 5) { meZoom(e, -1); pinch = d; }
+        g_touchMoved = true;                       // lifting the fingers must not count as a tap
+        active = false;
+        return;
+    }
+    twisting = false;
+    if (!g_touching) { active = false; pinch = 0; return; }
+    const bool onMap = g_tStartX >= ME_VX && g_tStartX < ME_VX + ME_MAPW && g_tStartY >= ME_VY && g_tStartY < ME_VY + ME_MAPH;
+    if (pinch || !onMap || !g_touchMoved || e.tab == ME_TAB_ACRES) return;
+    if (me3Active(e)) {                             // grab the ground and pull it
+        if (!active) { active = true; lastPx = (float)g_tStartX; lastPy = (float)g_tStartY; }
+        const map3d::Proj p(g_m3.cam);
+        float ax, az, bx, bz;
+        p.unproject(lastPx, lastPy, 0, &ax, &az);
+        p.unproject((float)g_tX, (float)g_tY, 0, &bx, &bz);
+        lastPx = (float)g_tX; lastPy = (float)g_tY;
+        me3LookAt(g_m3.goalX + ax - bx, g_m3.goalZ + az - bz);
+        g_m3.cam.tx = g_m3.goalX; g_m3.cam.tz = g_m3.goalZ;       // follow the finger with no lag
+        g_m3.sceneDirty = true;
+        return;
+    }
+    if (!active) { active = true; lastX = g_tStartX; lastY = g_tStartY; accX = accY = 0; }
+    accX += lastX - g_tX; accY += lastY - g_tY;
+    lastX = g_tX; lastY = g_tY;
+    const int sx = accX / ME_CELL, sy = accY / ME_CELL;
+    if (!sx && !sy) return;
+    accX -= sx * ME_CELL; accY -= sy * ME_CELL;
+    e.vx += sx; e.vy += sy;
+    meClampView(e);
+    meKeepCursorInView(e);
+    e.gridDirty = true;
+}
+
 static void meAct(MapEd &e, int act, bool *close)
 {
     switch (act) {
+    case ME_ACT_REDO: if (e.m.redo()) meDirty(e); else meSay(e, "Nothing to redo."); return;
     case ME_ACT_UNDO: if (e.m.undo()) meDirty(e); else meSay(e, "Nothing to undo."); return;
     case ME_ACT_MENU: if (meMenu(e)) *close = true; return;
     case ME_ACT_SAVE: if (!meSave(e)) *close = true; return;
@@ -23106,8 +24461,9 @@ static void runMapEditor(void)
         return;
     }
     if (!e.m.load(e.c.dec, e.c.mSz)) { meFreeMain(e.c); uiMessage("Map", "Out of memory for the map editor."); return; }
+    meLoadHouseLabels(e);
     g_meNamesOk = loadItemNames();
-    e.tab = ME_TAB_ITEMS; e.layer = 0; e.brushSet = false; memset(e.brush, 0, 8);
+    e.tab = ME_TAB_ITEMS; e.layer = 0; e.zoom = 8; e.nRecent = 0; e.brushSet = false; memset(e.brush, 0, 8);
     memset(e.tbrush, 0, 14);
     e.paintMode = mapm::Model::PAINT_ALL; e.radius = 1; e.variation = true; e.stroke = false;
     e.gridDirty = e.miniDirty = true; e.gridKey = -1; e.msg[0] = 0; e.msgFrames = 0;
@@ -23121,6 +24477,14 @@ static void runMapEditor(void)
     meClampCursor(e);
     meCenterOn(e, e.cx, e.cy);
 
+    me3LoadPrefs();
+    me3ResetCamera(e);
+    g_m3.cam = map3d::Camera();
+    g_m3.cam.tx = g_m3.goalX; g_m3.cam.tz = g_m3.goalZ; g_m3.cam.scale = g_m3.goalScale;
+    g_m3.lastCx = e.cx; g_m3.lastCy = e.cy; g_m3.key = -1;
+    g_m3.groundDirty = g_m3.sceneDirty = true;
+    if (!g_m3.helpSeen) { me3Help(); g_m3.helpSeen = true; me3SavePrefs(); }
+
     if (!g_meNamesOk) uiMessage("Map", "The built-in item-name database could not be loaded, so items will show as numbers.");
     bool close = false;
     while (!close && appletMainLoop()) {
@@ -23128,35 +24492,71 @@ static void runMapEditor(void)
         uint32_t k = uiKeys();
         u64 down = padGetButtonsDown(&pad), held = padGetButtons(&pad);
         bool fast = (held & HidNpadButton_ZL) != 0;
+        meGestures(e);
+        if (me3Active(e)) {                        // right stick: turn and zoom; with ZL, tilt
+            const HidAnalogStickState r = padGetStickPos(&pad, 1);
+            const float rx = abs(r.x) > 9000 ? r.x / 32767.0f : 0.0f, ry = abs(r.y) > 9000 ? r.y / 32767.0f : 0.0f;
+            g_m3.goalYaw += rx * 0.05f;
+            if (fast) {
+                const float t = g_m3.goalPitch + ry * 0.025f;
+                g_m3.goalPitch = t < map3d::PITCH_LOW ? map3d::PITCH_LOW : (t > map3d::PITCH_TOP ? map3d::PITCH_TOP : t);
+            } else if (ry != 0.0f) me3Scale(1.0f + ry * 0.035f);
+        } else {
+            if (down & HidNpadButton_StickRUp) meZoom(e, 1);
+            if (down & HidNpadButton_StickRDown) meZoom(e, -1);
+        }
+        if (backTapped()) { if (meConfirmExit(e)) break; continue; }          // never discard edits without asking
+
+        // Dragging a building list is a held gesture, not a release tap.
+        if (e.tab == ME_TAB_BUILDINGS && g_touching && g_tStartX >= ME_RX && g_tStartX < ME_RX + 272 && g_tStartY >= 496 && g_tStartY < 604) {
+            const int steps = dragSteps(36);
+            if (steps) meSelectBuilding(e, meClampI(e.bsel + steps, 0, mapm::BLD_COUNT));
+        } else if (!g_touching) (void)dragSteps(36);
 
         // buttons and tabs by touch
-        if (g_tapNow) {
+        int camButton = -1;
+        for (int i = 0; g_tapNow && i < M3B_COUNT; i++) {
+            int x, y, w, h;
+            if (me3ButtonRect(e, i, &x, &y, &w, &h) && tapIn(x, y, w, h)) camButton = i;
+        }
+        if (camButton >= 0) me3Button(e, camButton);     // these sit on the map, so the tap goes no further
+        else if (g_tapNow) {
             for (int i = 0; i < ME_TABS; i++)
-                if (tapIn(ME_RX + i * 158, 80, 150, 38)) meSetTab(e, i);
+                if (tapIn(16, 80 + i * 76, 140, 64)) meSetTab(e, i);
+            if (tapIn(16, 396, 140, 56)) meAct(e, ME_ACT_MENU, &close);
+            if (tapIn(16, 472, 140, 56)) meZoom(e, 1);
+            if (tapIn(16, 536, 140, 56)) meZoom(e, -1);
+            if (tapIn(852, 612, 110, 52)) meAct(e, ME_ACT_UNDO, &close);
+            if (tapIn(970, 612, 110, 52)) meAct(e, ME_ACT_REDO, &close);
+            if (tapIn(1096, 612, 168, 52) && e.m.dirty()) meAct(e, ME_ACT_SAVE, &close);
+            for (int i = 0; e.tab == ME_TAB_ITEMS && i < e.nRecent; i++)
+                if (tapIn(ME_RX, 496 + i * 36, 288, 32)) { memcpy(e.brush, e.recent[i], 8); e.brushSet = true; }
             MeBtn b[12]; int nb; meButtons(e, b, &nb);
             for (int i = 0; i < nb; i++) {
                 int bx, by; meBtnRect(e, i, &bx, &by);
-                if (b[i].label[0] && b[i].on && tapIn(bx, by, 150, 46)) { meAct(e, b[i].act, &close); break; }
+                if (b[i].label[0] && b[i].on && tapIn(bx, by, 110, 52)) { meAct(e, b[i].act, &close); break; }
             }
             // minimap
-            if (tapIn(ME_RX, 126, 288, 256)) {
-                int ax = g_tapX - ME_RX, ay = g_tapY - 126;
+            if (tapIn(ME_RX, ME_VY, 288, 256)) {
+                int ax = g_tapX - ME_RX, ay = g_tapY - ME_VY;
                 if (e.tab == ME_TAB_ACRES) { e.cx = ax; e.cy = ay; }
                 else { e.cx = ax; e.cy = ay; meClampCursor(e); meCenterOn(e, e.cx, e.cy); }
                 meClampCursor(e);
             }
             // viewport / acre grid
             if (e.tab == ME_TAB_ACRES) {
-                int x0 = ME_VX, y0 = ME_VY + 32;
-                if (tapIn(x0, y0, 9 * 64, 8 * 64)) {
-                    int c = (g_tapX - x0) / 64, r = (g_tapY - y0) / 64;
+                int x0 = ME_ACRE_X0, y0 = ME_ACRE_Y0;
+                if (tapIn(x0, y0, ME_ACRE_COLS * ME_ACRE_W, ME_ACRE_ROWS * ME_ACRE_H)) {
+                    int c = (g_tapX - x0) / ME_ACRE_W, r = (g_tapY - y0) / ME_ACRE_H;
                     bool same = (e.cx / 32 == c && e.cy / 32 == r);
                     e.cx = c * 32 + 16; e.cy = r * 32 + 16;
                     if (same) meAct(e, ME_ACT_PRIMARY, &close);
                 }
-            } else if (tapIn(ME_VX, ME_VY, 32 * ME_CELL, 32 * ME_CELL)) {
-                int tx = e.vx + (g_tapX - ME_VX) / ME_CELL, ty = e.vy + (g_tapY - ME_VY) / ME_CELL;
-                if (e.tab == ME_TAB_BUILDINGS) {
+            } else if (me3Active(e) ? tapIn(ME_VX, ME_VY, ME_MAPW, ME_MAPH) : tapIn(ME_VX, ME_VY, ME_VW * ME_CELL, ME_VH * ME_CELL)) {
+                int tx = e.vx + (g_tapX - ME_VX) / ME_CELL, ty = e.vy + (g_tapY - ME_VY) / ME_CELL, hitBuilding = -1;
+                if (me3Active(e) && !map3d::pick(g_m3.scene, g_m3.cam, (float)g_tapX, (float)g_tapY, &tx, &ty, &hitBuilding)) {
+                    // tapped the sea outside the island: nothing to select
+                } else if (e.tab == ME_TAB_BUILDINGS) {
                     if (e.grab) {                      // only while "Moving" is on does a tap move the building
                         int dx2 = tx - e.cx, dy2 = ty - e.cy;
                         if (e.bsel == mapm::BLD_COUNT) { dx2 = tx - 12 - (int)e.m.plazaX(); dy2 = ty - 10 - (int)e.m.plazaZ(); }
@@ -23164,7 +24564,8 @@ static void runMapEditor(void)
                         if (dx2 || dy2) { meBuildingMove(e, dx2, dy2, 1); }
                     } else {
                         e.cx = tx; e.cy = ty; meClampCursor(e);
-                        meBuildingCursorSelect(e);
+                        if (hitBuilding >= 0) e.bsel = hitBuilding;
+                        else meBuildingCursorSelect(e);
                     }
                 } else {
                     bool same = (tx == e.cx && ty == e.cy) || (e.tab == ME_TAB_TERRAIN && (tx & ~1) == e.cx && (ty & ~1) == e.cy);
@@ -23172,16 +24573,13 @@ static void runMapEditor(void)
                     if (same) meAct(e, ME_ACT_PRIMARY, &close);
                 }
             }
-            if (e.tab == ME_TAB_BUILDINGS && g_touching && g_tStartX >= ME_RX && g_tStartY >= 392 && g_tStartY < 530) {
-                const int steps = dragSteps(46);
-                if (steps) meSelectBuilding(e, meClampI(e.bsel + steps, 0, mapm::BLD_COUNT));
-            }
-            if (e.tab == ME_TAB_BUILDINGS && tapIn(ME_RX, 392, 616, 138)) {
+            if (e.tab == ME_TAB_BUILDINGS && tapIn(ME_RX, 496, 272, 108)) {
                 int n = mapm::BLD_COUNT + 1, top = e.bsel - 1;
                 top = meClampI(top, 0, n - 3);
-                int row = (g_tapY - 392) / 46;
-                if (row >= 0 && row < 3 && top + row < n) meSelectBuilding(e, top + row);
+                int row = (g_tapY - 496) / 36;
+                if (row >= 0 && row < 3 && top + row < n && (g_tapY-496)%36<32) meSelectBuilding(e, top + row);
             }
+            g_m3.lastCx = e.cx; g_m3.lastCy = e.cy;       // a touched tile is already in view: do not scroll under the finger
             if (close) break;
         }
 
@@ -23189,8 +24587,8 @@ static void runMapEditor(void)
         if (k & K_L) meSetTab(e, e.tab - 1);
         if (k & K_R) meSetTab(e, e.tab + 1);
         bool wasGrab = e.grab;
-        if (k & K_PLUS) { meAct(e, ME_ACT_MENU, &close); if (close) break; }
-        if (down & HidNpadButton_Minus) meAct(e, ME_ACT_UNDO, &close);
+        if (k & K_PLUS) { meAct(e, ME_ACT_MENU, &close); if (close) break; continue; }
+        if (down & HidNpadButton_Minus) { meAct(e, fast ? ME_ACT_REDO : ME_ACT_UNDO, &close); continue; }
         if (k & K_B) {
             if (e.grab) { e.grab = false; meSay(e, "Stopped moving."); }   // B first ends "Moving"
             else meAct(e, ME_ACT_BACK, &close);
@@ -23202,6 +24600,7 @@ static void runMapEditor(void)
         if (k & K_RIGHT) dx = 1;
         if (k & K_UP) dy = -1;
         if (k & K_DOWN) dy = 1;
+        if ((dx || dy) && me3Active(e)) map3d::screenStep(g_m3.goalYaw, dx, dy, &dx, &dy);    // move as seen on screen
         if (dx || dy) {
             if (e.tab == ME_TAB_BUILDINGS) {
                 if (e.grab) meBuildingMove(e, dx, dy, fast ? 8 : (e.bsel == mapm::BLD_COUNT ? 1 : 2));
@@ -23234,6 +24633,7 @@ static void runMapEditor(void)
         else if (k & K_ZR) act = ME_ACT_ROTATE;
         else if (down & HidNpadButton_StickL) act = e.tab == ME_TAB_BUILDINGS ? ME_ACT_PREV : (e.tab == ME_TAB_ACRES ? 0 : ME_ACT_COPY);
         else if (down & HidNpadButton_StickR) act = e.tab == ME_TAB_BUILDINGS ? ME_ACT_NEXT : (e.tab == ME_TAB_TERRAIN ? ME_ACT_RADIUS : ME_ACT_DETAILS);
+        meRememberBrush(e);
         if (act) { meAct(e, act, &close); if (close) { if (!meConfirmExit(e)) close = false; } }
         if (e.tab != ME_TAB_ACRES && e.tab != ME_TAB_BUILDINGS) meFollow(e);
     }
@@ -23245,7 +24645,7 @@ static void runMapEditor(void)
 // ---------------------------------------------------------------- end map_editor.h
 
 // ---- home screen ----
-enum { AC_VALUES, AC_LOAN, AC_POCKETS, AC_BROWSER, AC_RESTORE, AC_ISLAND, AC_ABOUT, AC_RESIDENTS, AC_HOTEL, AC_DIY, AC_ANIM, AC_STORAGE, AC_REPLACE, AC_MUSIC, AC_AUTOBK, AC_DELBK, AC_TEMPLATE, AC_MUSEUM, AC_PLAYER, AC_RESTORE_DUMP, AC_CLOCK, AC_CONTRAST, AC_SOUNDS, AC_ACHIEVE, AC_REACTIONS, AC_VISITORS, AC_PLAYERHOUSES, AC_MAPEDITOR, AC_CATALOGUE, AC_UPDATES, AC_CAT_RECEIVE, AC_CAT_LISTS, AC_TURNIPS, AC_THEME };
+enum { AC_VALUES, AC_LOAN, AC_POCKETS, AC_BROWSER, AC_RESTORE, AC_ISLAND, AC_ABOUT, AC_RESIDENTS, AC_HOTEL, AC_DIY, AC_ANIM, AC_STORAGE, AC_REPLACE, AC_MUSIC, AC_AUTOBK, AC_DELBK, AC_TEMPLATE, AC_MUSEUM, AC_PLAYER, AC_RESTORE_DUMP, AC_CLOCK, AC_CONTRAST, AC_SOUNDS, AC_ACHIEVE, AC_REACTIONS, AC_VISITORS, AC_PLAYERHOUSES, AC_MAPEDITOR, AC_CATALOGUE, AC_UPDATES, AC_CAT_RECEIVE, AC_CAT_LISTS, AC_TURNIPS, AC_THEME, AC_GUIDE };
 struct Action { const char *label; int id; bool on; };
 struct Section { const char *name; const char *sub; int n; Action a[12]; };
 
@@ -23281,8 +24681,9 @@ static const Section SECTIONS[10] = {
         { "Delete backups", AC_DELBK, true },
         { "Make dump template", AC_TEMPLATE, true },
         { "Restore a dumped island", AC_RESTORE_DUMP, true } } },
-    { "Settings", "About, themes, backups, music, display and sound", 9, {
+    { "Settings", "About, themes, backups, music, display and sound", 10, {
         { "About and save info", AC_ABOUT, true },
+        { "Quick guide", AC_GUIDE, true },
         { "Theme", AC_THEME, true },
         { "Automatic backups", AC_AUTOBK, true },
         { "Music", AC_MUSIC, true },
@@ -23316,29 +24717,50 @@ static void homeTileXY(int i, int *x, int *y)
 
 // glass tint and picture of each tile, in the order of SECTIONS
 static const uint32_t TILE_HUE[10] = { 0x20D6B8FFu, 0xFF3A66FFu, 0xFF7A5CFFu, 0xFF8A5AFFu, 0xFF2E73FFu, 0x39B99BFFu, 0xFF6F6BFFu, 0xFF4A76FFu, 0x2FB8C9FFu, 0x8C75D8FFu };
-static const int      TILE_ICON[10] = { UI_ICON_CURRENCY, UI_ICON_INVENTORY, UI_ICON_VILLAGERS, UI_ICON_DIY, UI_ICON_ISLAND, UI_ICON_BUG, UI_ICON_BACKUPS, UI_ICON_CATALOGUE, UI_ICON_FIELD_ITEMS, UI_ICON_SETTINGS };
+static const int      TILE_ICON[10] = { UI_ICON_CURRENCY, UI_ICON_INVENTORY, UI_ICON_VILLAGERS, UI_ICON_DIY, UI_ICON_ISLAND, UI_ICON_BUG, UI_ICON_MAP, UI_ICON_CATALOGUE, UI_ICON_BACKUPS, UI_ICON_SETTINGS };
 
 // shown once after each new version: the file remembers the last version this save tool was opened with
 #define WHATS_NEW_DIR  "sdmc:/switch/nookstop"
 #define WHATS_NEW_FILE "sdmc:/switch/nookstop/last_version.txt"
 static const char *WHATS_NEW_TEXT =
-    "Swipe to scroll through lists.\n"
-    "Scrollbars show when there is more to see.\n"
-    "Check for updates now shows full release notes.\n"
-    "Download and install new versions from Settings.";
+    "Item browser: ZR adds a favourite. Minus switches lists.\n"
+    "Pockets: Minus opens eight loadouts.\n"
+    "Storage: Minus opens Find and Sort.\n"
+    "Map: drag, pinch and redo with ZL + Minus.\n"
+    "Also new: friendship, backup labels and a New Year plaza.\n\n"
+    "Open Settings > Quick guide to read this again.";
+
+static void quickGuide()
+{
+    static const char *const topics[] = {"Editing","Controls","What's new","Back"};
+    for (;;) {
+        int choice = uiChooseN("Quick guide","Choose a topic. B returns to Settings.",4,topics);
+        if (choice < 0) return;
+        if (choice == 0) uiMessage("Before you edit",
+            "Close Animal Crossing before editing. Keep an independent copy of your island.\n\n"
+            "Keep automatic backups on. Check the item, player or island and read the confirmation before writing.\n\n"
+            "Backups > Restore a backup restores one file pair. Use X there to label a copy.");
+        else if (choice == 1) uiMessage("Controls",
+            "A selects. B goes back. Tap a highlighted row to open it.\n\n"
+            "Item browser: X searches, Y clears, ZR toggles a favourite. Minus changes lists.\n\n"
+            "Map: + opens the menu. Minus undoes, ZL + Minus redoes. Settings > Theme: X previews full screen.");
+        else uiMessage("What's new in v" NOOKSTOP_VERSION, WHATS_NEW_TEXT);
+    }
+}
 
 static void showWhatsNew(void)
 {
     char seen[32] = "";
+    nook_extra::recoverFile(WHATS_NEW_FILE);
     FILE *f = fopen(WHATS_NEW_FILE, "rb");
     if (f) { if (fgets(seen, sizeof(seen), f)) seen[strcspn(seen, "\r\n")] = 0; fclose(f); }
     if (strcmp(seen, NOOKSTOP_VERSION) == 0) return;
     char title[64];
     snprintf(title, sizeof(title), "What's new in v%s", NOOKSTOP_VERSION);
     uiMessage(title, WHATS_NEW_TEXT);
+    mkdir("sdmc:/switch",0777);
     mkdir(WHATS_NEW_DIR, 0777);
-    f = fopen(WHATS_NEW_FILE, "wb");
-    if (f) { fprintf(f, "%s\n", NOOKSTOP_VERSION); fclose(f); }
+    (void)nook_extra::replaceFile(WHATS_NEW_FILE,NOOKSTOP_VERSION "\n",sizeof(NOOKSTOP_VERSION));
 }
 
 static bool g_homeExitFocus = false;     // D-pad Up from the top row moves the focus here
@@ -23379,12 +24801,14 @@ static void drawHome(int sec, int act, bool right)
     static const char *slabel[7] = { labels[0], labels[1], labels[2], "HOTEL TICKETS", "LOAN", "POCKETS", "BACKUPS" };
     for (int i = 0; i < 7; i++) {                    // cream read-outs with a coloured dot
         const int sx = HOME_STAT_X + i * HOME_STAT_PITCH;
-        ui_roundRect(sx, HOME_STAT_Y, HOME_STAT_W, HOME_STAT_H, 24, TH(cream,0xF0u));
-        ui_roundRect(sx + HOME_STAT_W - 26, HOME_STAT_Y + 12, 12, 12, 6, sc[i] == C_ACCENT ? TH(olive,0xFFu) : sc[i] == C_WARN ? TH(alt,0xFFu) : 0xC9B98FFFu);
+        ui_roundRect(sx,HOME_STAT_Y+3,HOME_STAT_W,HOME_STAT_H,16,TH(shadow,0x55));
+        ui_roundRect(sx,HOME_STAT_Y,HOME_STAT_W,HOME_STAT_H,16,TH(cream,255));
+        static const int statIcon[]={UI_ICON_CURRENCY,UI_ICON_BANK,UI_ICON_MILES,UI_ICON_HOTEL,UI_ICON_HOUSES,UI_ICON_INVENTORY,UI_ICON_BACKUPS};
+        ui_iconDraw(sc[i]==C_WARN?UI_ICON_WARN:statIcon[i],sx+HOME_STAT_W-35,HOME_STAT_Y+3,29,0xFFFFFFFFu);
         // keep the label clear of the coloured dot, and never let it run into the next card
         char lfit[32];
-        ui_textFit(lfit, sizeof(lfit), slabel[i], UI_SMALL, HOME_STAT_W - 16 - 26 - 4);
-        ui_text(sx + 16, HOME_STAT_Y + 8, lfit, TH(inkMute,0xFFu), UI_SMALL);
+        ui_textFit(lfit, sizeof(lfit), slabel[i], UI_SMALL, HOME_STAT_W - 16 - 36);
+        ui_text(sx + 16, HOME_STAT_Y + 8, lfit, TH(ink,0xFFu), UI_SMALL);
         // long numbers (e.g. a 1,000,000,000 bank) drop to the small size before they are shortened with ".."
         char fit[48];
         int vsize = UI_NORMAL;
@@ -23398,27 +24822,17 @@ static void drawHome(int sec, int act, bool right)
     for (int i = 0; i < 10; i++) {
         int x, y;
         homeTileXY(i, &x, &y);
-        ui_tile(x, y, HOME_TILE_W, HOME_TILE_H, TILE_ICON[i], SECTIONS[i].name, TILE_HUE[i], i == sec ? 1 : 0);
+        ui_tile(x, y, HOME_TILE_W, HOME_TILE_H, TILE_ICON[i], SECTIONS[i].name, TILE_HUE[i], i == sec && !g_homeExitFocus ? 1 : 0);
     }
-    {   // the cursor glides from tile to tile
-        static float cx = -1, cy = 0;
-        int tx, ty;
-        homeTileXY(sec, &tx, &ty);
-        if (cx < 0) { cx = (float)tx; cy = (float)ty; }
-        cx = easeTo(cx, (float)tx, 0.3f);
-        cy = easeTo(cy, (float)ty, 0.3f);
-        if (!g_homeExitFocus) ui_cursor((int)(cx + 0.5f) + (HOME_TILE_W - 164) / 2, (int)(cy + 0.5f) - 7, 164, 164, 52, !right);
-    }
-
     // the chosen tile: a slim bar with its name and what is inside (every tile opens its own screen)
     const Section &S = SECTIONS[sec];
     ui_roundRect(240, HOME_PANEL_Y + 4, UI_W - 480, HOME_PANEL_H - 4, 39, TH(cream,0xF4u));
     ui_iconDraw(TILE_ICON[sec], 268, HOME_PANEL_Y + 10, 62, 0xFFFFFFFFu);
-    ui_bounceText(350, HOME_PANEL_Y + 10, S.name, TH(ink,0xFFu), UI_LARGE);
+    ui_text(350, HOME_PANEL_Y + 7, S.name, TH(ink,0xFFu), UI_LARGE);
     {
         char fit[160];
         ui_textFit(fit, sizeof(fit), S.sub, UI_NORMAL, UI_W - 480 - 140);
-        ui_text(350, HOME_PANEL_Y + 10 + ui_lineH(UI_LARGE), fit, TH(inkMute,0xFFu), UI_NORMAL);
+        ui_text(350, HOME_PANEL_Y + 7 + ui_lineH(UI_LARGE), fit, TH(ink,0xFFu), UI_NORMAL);
     }
     if (ui_animOn() && g_homeFade < 14) {                       // fade in when the home screen appears
         ui_fill(0, 72, UI_W, 604, (C_BG & 0xFFFFFF00u) | (uint32_t)((14 - g_homeFade) * 17));
@@ -23455,25 +24869,25 @@ static void drawPocketsGui(const uint8_t *cur, const uint8_t (*nw)[8], int sel, 
     int nch = pkCountChanges(cur, nw, cap);
     ui_beginFrame("Inventory > Edit pockets",
                   armed ? "A or tap CONFIRM WRITE: write     B or tap Cancel: cancel"
-                        : "D-pad: move  A: change item  Y: empty  X: undo  R: write  B: back");
+                        : "D-pad: move  A: change  Y: empty  X: undo  -: loadouts  R: write  B: back");
     drawBackButton("Back");
     int page0 = (sel / POCKET_SLOTS) * POCKET_SLOTS, page1 = page0 + POCKET_SLOTS < cap ? page0 + POCKET_SLOTS : cap;
     char ptitle[96];
-    snprintf(ptitle, sizeof(ptitle), "POCKETS (items %d-%d of %d)       this WRITES to your real save", page0 + 1, page1, cap);
+    snprintf(ptitle, sizeof(ptitle), "Pockets     Slots %d-%d of %d      Writing changes updates your game save", page0 + 1, page1, cap);
     ui_panel(24, 84, UI_W - 48, 580, ptitle);
     for (int i = page0; i < page1; i++) {
         int x, y;
         pkTileXY(i, &x, &y);
         const uint8_t *slot = nw[i];
         bool changed = memcmp(cur + i * 8, slot, 8) != 0;
-        ui_roundRect(x, y, PK_TW, PK_TH, 16, i == sel ? 0xB83A4AD0u : C_PANEL2);
+        ui_roundRect(x, y, PK_TW, PK_TH, 16, i == sel ? uiSurface(true) : uiMix(uiSurface(),C_PANEL2,36));
         if (changed) { ui_glow(x + PK_TW - 12, y + 12, 12, TH(warn,0xC0u)); ui_roundRect(x + PK_TW - 17, y + 7, 10, 10, 5, C_WARN); }
         uint16_t id = LE16(slot);
         if (id == 0xFFFE) {
             ui_text(x + (PK_TW - ui_textW("empty", UI_SMALL)) / 2, y + 50, "empty", C_DIM, UI_SMALL);
             continue;
         }
-        drawItemIcon(id, x + 42, y + 6, 52);
+        drawItemIcon(id, x + (slotQty(slot)>1?46:30), y + 6, 52);
         // The quantity sits in the free corner beside the picture, so the name below can use all of its lines.
         unsigned q = slotQty(slot);                 // the game stores "extra items": 0 means one
         if (q > 1) {
@@ -23504,7 +24918,8 @@ static void drawPocketsGui(const uint8_t *cur, const uint8_t (*nw)[8], int sel, 
     char t[120];
     snprintf(t, sizeof(t), "Slot %d", sel + 1);
     ui_text(180, 418, t, C_DIM, UI_SMALL);
-    ui_text(180, 440, slotName(ns), C_TEXT, UI_LARGE);
+    ui_textFit(t,sizeof(t),slotName(ns),UI_LARGE,696);
+    ui_text(180,440,t,C_TEXT,UI_LARGE);
     if (nid != 0xFFFE) {
         if (slotQty(ns) > 1) snprintf(t, sizeof(t), "id %u     quantity %u", (unsigned)nid, slotQty(ns));
         else snprintf(t, sizeof(t), "id %u", (unsigned)nid);
@@ -23512,6 +24927,7 @@ static void drawPocketsGui(const uint8_t *cur, const uint8_t (*nw)[8], int sel, 
     }
     if (chg) {
         snprintf(t, sizeof(t), "was: %s", slotName(cs));
+        ui_textFit(t,sizeof(t),t,UI_SMALL,696);
         ui_text(180, 510, t, C_WARN, UI_SMALL);
     }
     drawButton(180, 560, 220, 56, "Change item", C_ACCENTD, C_TEXT, UI_NORMAL);
@@ -23525,7 +24941,71 @@ static void drawPocketsGui(const uint8_t *cur, const uint8_t (*nw)[8], int sel, 
         snprintf(wl, sizeof(wl), nch ? "WRITE %d CHANGE%s" : "NO CHANGES", nch, nch == 1 ? "" : "S");
         drawButton(900, 440, 320, 80, wl, nch ? C_ACCENTD : C_PANEL, nch ? C_TEXT : C_DIM, UI_NORMAL);
     }
+    if (!armed) drawButton(900, 560, 320, 56, "Loadouts  (-)", C_PANEL2, C_TEXT, UI_NORMAL);
     ui_endFrame();
+}
+
+// "old -> new" for the first few changed slots, for the confirmation dialogs.
+static std::string changeSummary(const uint8_t *cur, const uint8_t *nw, int slots)
+{
+    std::string out;
+    int total = 0;
+    for (int i = 0; i < slots; i++) {
+        const uint8_t *a = cur + (size_t)i * 8, *b = nw + (size_t)i * 8;
+        if (!memcmp(a, b, 8)) continue;
+        if (++total > 5) continue;
+        const uint16_t x = LE16(a), y = LE16(b);
+        char line[120];
+        snprintf(line, sizeof(line), "%d: %.28s -> %.28s\n", i + 1, x == 0xFFFE ? "Empty" : itemName(x),
+                 y == 0xFFFE ? "Empty" : (x == y ? "changed amount or style" : itemName(y)));
+        out += line;
+    }
+    if (total > 5) out += "and " + std::to_string(total - 5) + " more\n";
+    return out;
+}
+
+#define LOADOUT_COUNT 8
+static std::string loadoutPath(int i) { return "sdmc:/switch/nookstop/loadout" + std::to_string(i + 1) + ".bin"; }
+static void loadoutLabel(int i, char *a, size_t ac, char *b, size_t bc, char *c, size_t cc, void *)
+{
+    uint8_t tmp[POCKET_MAX * 8];
+    const int n = nook_extra::loadLoadout(loadoutPath(i), tmp, POCKET_MAX);
+    int used = 0;
+    for (int k = 0; k < n; k++) if (LE16(tmp + k * 8) != 0xFFFE) used++;
+    snprintf(a, ac, "Loadout %d", i + 1);
+    if (n) snprintf(b, bc, "%d item%s", used, used == 1 ? "" : "s"); else snprintf(b, bc, "Empty");
+    if (cc) c[0] = 0;
+}
+// Loading only changes the editor; the save is written by the usual confirmed, verified path.
+static void pocketLoadouts(uint8_t (*nw)[8], int cap)
+{
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/nookstop", 0777);
+    const int i = mePickList("Loadouts", "Pick a loadout.", LOADOUT_COUNT, loadoutLabel, NULL, 0, false);
+    if (i < 0) return;
+    uint8_t tmp[POCKET_MAX * 8];
+    const int n = nook_extra::loadLoadout(loadoutPath(i), tmp, POCKET_MAX);
+    if (n) {
+        int skipped = 0;
+        for (int k = cap; k < n; k++) if (LE16(tmp + k * 8) != 0xFFFE) skipped++;
+        char prompt[240];
+        snprintf(prompt, sizeof(prompt), "Loadout %d has %d slots. Load replaces the pocket preview only. Overwrite saves the current preview to the SD card.", i+1,n);
+        if (skipped) snprintf(prompt+strlen(prompt),sizeof(prompt)-strlen(prompt),"\n%d items will not fit in your pockets.", skipped);
+        const char *choices[] = {"Load", "Overwrite", "Cancel"};
+        int choice = uiChooseN("Pocket loadout",prompt,3,choices);
+        if (choice < 0) return;
+        if (choice == 0) {
+            for (int k=0;k<cap;k++) {
+                if (k<n) memcpy(nw[k],tmp+k*8,8);
+                else makeSlot(nw[k],0xFFFE);
+            }
+            return;
+        }
+    }
+    if (!uiConfirmEx("Save loadout", "Save the pocket preview to this slot on the SD card? This replaces any previous loadout in the slot.", "Save","Cancel",true)) return;
+    if (!nook_extra::saveLoadout(loadoutPath(i), &nw[0][0], cap))
+        uiMessage("Loadout", "Could not save it to the SD card.");
+    else uiMessage("Loadout saved","The pocket preview was saved to the SD card. Your game save is unchanged.");
 }
 
 static void runPocketsGui(void)
@@ -23546,7 +25026,7 @@ static void runPocketsGui(void)
     AutoFree<uint8_t> freeDec(dec);
     if (!dec) { say("Out of memory."); return; }
     memcpy(dec, raw, pSz);
-    CryptACNH(hdr, dec, pSz);
+    if (pSz != LD_PERS_FILE || !CryptACNH(hdr, dec, pSz)) { say("Unsupported player save. Check the game version in Settings > About. Nothing was changed."); return; }
     Region reg[32];
     int n = findRegions(dec, pSz, reg, 32);
     if (n < 1 || !allHashesValid(dec, reg, n)) { say("Save does not look right. Nothing was changed."); return; }
@@ -23569,6 +25049,13 @@ static void runPocketsGui(void)
             if (armed) armed = false;
             else if (nch == 0) return;
             else if (uiConfirm("Discard your changes?", "Nothing has been written yet.\nLeave without writing?")) return;
+            drawPocketsGui(cur,nw,sel,armed,cap); continue;
+        }
+        if (armed) {
+            if (tapIn(900,540,320,56)) armed = false;
+            else if ((k & K_A) || tapIn(900,440,320,80)) go = true;
+            if (!go) drawPocketsGui(cur,nw,sel,armed,cap);
+            continue;
         }
         bool open = (k & K_A) != 0 && !armed;
         bool empty = (k & K_Y) != 0 || tapIn(420, 560, 200, 56);
@@ -23578,24 +25065,28 @@ static void runPocketsGui(void)
         int col = sel % 10, row = (sel % POCKET_SLOTS) / 10;
         if (k & K_LEFT)  sel = (sel / POCKET_SLOTS) * POCKET_SLOTS + row * 10 + (col + 9) % 10;
         if (k & K_RIGHT) sel = (sel / POCKET_SLOTS) * POCKET_SLOTS + row * 10 + (col + 1) % 10;
-        if (k & (K_UP | K_DOWN)) sel = (sel + 10) % cap;
+        if (k & K_UP) sel = (sel + cap - 10) % cap;
+        if (k & K_DOWN) sel = (sel + 10) % cap;
         if (g_tapNow)
             for (int i = (sel / POCKET_SLOTS) * POCKET_SLOTS; i < cap && i < (sel / POCKET_SLOTS) * POCKET_SLOTS + POCKET_SLOTS; i++) {
                 int x, y;
                 pkTileXY(i, &x, &y);
                 if (tapIn(x, y, PK_TW, PK_TH)) { if (i == sel) open = true; else sel = i; }
             }
-        if (armed) {
-            if ((k & K_A) || tapIn(900, 440, 320, 80)) go = true;
-            else if (tapIn(900, 540, 320, 56)) armed = false;
-            write = false;
-        }
+
+        if (!armed && ((k & K_MINUS) || tapIn(900, 560, 320, 56))) pocketLoadouts(nw, cap);
         if (empty && !armed) {
             if (LE16(cur + sel * 8) == 0xFFFE) memcpy(nw[sel], cur + sel * 8, 8);
             else makeSlot(nw[sel], 0xFFFE);
         }
         if (undo && !armed) memcpy(nw[sel], cur + sel * 8, 8);
-        if (write && nch > 0 && !armed) armed = true;
+        if (write && !armed && pkCountChanges(cur, nw, cap) > 0) {
+            const std::string what = std::string(backupsOn() ? "Backup on. " : "Backups OFF. ") + std::to_string(nch) + " pocket slots will change.\n" + changeSummary(cur, &nw[0][0], cap);
+            drawPocketsGui(cur, nw, sel, armed, cap);
+            if (uiConfirmEx("Review pocket changes", what.c_str(), "Continue", "Cancel")) armed = true;
+            drawPocketsGui(cur,nw,sel,armed,cap);
+            continue;
+        }
         if (open) {
             uint16_t id = 0;
             if (browserLoop(true, &id)) {
@@ -23660,7 +25151,7 @@ static bool personalLoad(PersonalCtx &c)
     c.dec = (uint8_t *)malloc(c.pSz);
     if (!c.dec) { personalFree(c); say("Out of memory."); return false; }
     memcpy(c.dec, c.raw, c.pSz);
-    CryptACNH(c.hdr, c.dec, c.pSz);
+    if (!CryptACNH(c.hdr, c.dec, c.pSz)) { personalFree(c); say("Unsupported player save."); return false; }
     c.n = findRegions(c.dec, c.pSz, c.reg, 32);
     if (c.n < 1 || !allHashesValid(c.dec, c.reg, c.n)) { personalFree(c); say("Save does not look right. Nothing was changed."); return false; }
     return true;
@@ -23712,9 +25203,7 @@ static int writeStorage(const uint8_t *rawOrig, const uint8_t *dec, size_t pSz,
     if (backupsOn()) {
         printf("Backing up the original files...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_write_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "write", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/personal.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/personalHeader.dat", dirOut);
@@ -23731,7 +25220,7 @@ static int writeStorage(const uint8_t *rawOrig, const uint8_t *dec, size_t pSz,
     memcpy(mod + STORAGE_OFF, newChest, (size_t)STORAGE_SLOTS * 8);
     for (int k = 0; k < n; k++)
         if (dirty[k]) WriteLE32(mod + reg[k].off, Murmur3Hash(mod + reg[k].off + 4, reg[k].len));
-    CryptACNH(header, mod, pSz);
+    if (!CryptACNH(header, mod, pSz)) { free(mod); return 3; }
 
     printf("Writing...\n");
     consoleUpdate(NULL);
@@ -23742,8 +25231,8 @@ static int writeStorage(const uint8_t *rawOrig, const uint8_t *dec, size_t pSz,
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(PERSONAL, &vSz);
-        if (back && vSz == pSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == pSz && CryptACNH(header, back, vSz)) {
+
             Region r2[32];
             int m2 = findRegions(back, vSz, r2, 32);
             good = m2 == n;
@@ -24325,7 +25814,8 @@ static int pickGiveSlot(const GiveDest &d, uint16_t id, const char *what, const 
             int col = sel % 10, row = (sel % POCKET_SLOTS) / 10;
             if (k & K_LEFT)  sel = (sel / POCKET_SLOTS) * POCKET_SLOTS + row * 10 + (col + 9) % 10;
             if (k & K_RIGHT) sel = (sel / POCKET_SLOTS) * POCKET_SLOTS + row * 10 + (col + 1) % 10;
-            if (k & (K_UP | K_DOWN)) sel = (sel + 10) % d.nSlots;
+            if (k & K_UP) sel = (sel + d.nSlots - 10) % d.nSlots;
+            if (k & K_DOWN) sel = (sel + 10) % d.nSlots;
             if (g_tapNow)
                 for (int i = (sel / POCKET_SLOTS) * POCKET_SLOTS; i < d.nSlots && i < (sel / POCKET_SLOTS) * POCKET_SLOTS + POCKET_SLOTS; i++) {
                     int x, y;
@@ -24443,7 +25933,7 @@ static bool giveTo(int destKind, const uint8_t tmpl0[8], const char *label0, boo
             if (!good) { say("The planned slots failed the final check.\nNothing was written."); break; }
             char list[120], q[512];
             stackSlotsText(idx, nAll, list, sizeof(list));
-            snprintf(q, sizeof(q), "Add all %d variants of %s to %s?\n\nThey go into the first empty %ss: %s.\nA backup of your save is made first, and the result is checked. If anything is wrong, your original is put back.", nAll, label0, giveDestName(d), giveDestNoun(d), list);
+            snprintf(q, sizeof(q), "Add all %d variants of %s to %s?\n\nThey go into the first empty %ss: %s.\nA backup of your save is made first. The result is checked. If anything is wrong, your original is put back.", nAll, label0, giveDestName(d), giveDestNoun(d), list);
             softenBackup(q);
             if (!uiConfirmEx(destKind == DEST_POCKETS ? "Add to pockets" : "Add to home storage", q, "Add all", "Cancel")) break;
             ui_consoleClear();
@@ -24501,12 +25991,12 @@ static bool giveTo(int destKind, const uint8_t tmpl0[8], const char *label0, boo
         if (replaced) {
             snprintf(head, sizeof(head), "%s %d holds %s.\nReplace it with %s?", giveDestNoun(d), start + 1, slotName(d.cur + (size_t)start * 8), what);
             if (plan.stacks > 1) snprintf(q, sizeof(q), "%s\n\n%d stacks (%s), in %ss %s. Only %s %d is replaced.\nA backup of your save is made first.", head, plan.stacks, bd, giveDestNoun(d), list, giveDestNoun(d), start + 1);
-            else snprintf(q, sizeof(q), "%s\n\nA backup of your save is made first, and the result is checked. If anything is wrong, your original is put back.", head);
+            else snprintf(q, sizeof(q), "%s\n\nA backup of your save is made first. The result is checked. If anything is wrong, your original is put back.", head);
         } else if (plan.stacks > 1) {
-            snprintf(q, sizeof(q), "Add %s to %s?\n\n%d stacks (%s), in %ss %s.\nA backup of your save is made first, and the result is checked. If anything is wrong, your original is put back.",
+            snprintf(q, sizeof(q), "Add %s to %s?\n\n%d stacks (%s), in %ss %s.\nA backup of your save is made first. The result is checked. If anything is wrong, your original is put back.",
                      what, giveDestName(d), plan.stacks, bd, giveDestNoun(d), list);
         } else {
-            snprintf(q, sizeof(q), "Add %s to %s %d?\n\nA backup of your save is made first, and the result is checked. If anything is wrong, your original is put back.",
+            snprintf(q, sizeof(q), "Add %s to %s %d?\n\nA backup of your save is made first. The result is checked. If anything is wrong, your original is put back.",
                      what, giveDestNoun(d), start + 1);
         }
         softenBackup(q);
@@ -24564,10 +26054,10 @@ static void drawStorage(const uint8_t *cur, const uint8_t *nw, int sel, int nch)
 {
     int page = sel / ST_PAGE, first = page * ST_PAGE;
     ui_beginFrame("Inventory > Home storage",
-                  "D-pad: move   A: change item   Y: empty   X: undo   L/R: page   ZL: go to slot   ZR: save   B: back");
+                  "A: change   Y: empty   X: undo   -: tools   L/R: page   ZL: jump   ZR: save   B: back");
     drawBackButton("Back");
     char t[120];
-    snprintf(t, sizeof(t), "HOME STORAGE     page %d / %d     this WRITES to your real save", page + 1, (STORAGE_SLOTS + ST_PAGE - 1) / ST_PAGE);
+    snprintf(t, sizeof(t), "Storage     Page %d / %d      Saving updates your game save", page + 1, (STORAGE_SLOTS + ST_PAGE - 1) / ST_PAGE);
     ui_panel(24, 78, UI_W - 48, 590, t);
     ui_button(ST_PREV_X, ST_BTN_Y, ST_BTN_W, ST_BTN_H, "< Prev page", C_PANEL, C_TEXT, UI_SMALL);
     ui_button(ST_NEXT_X, ST_BTN_Y, ST_BTN_W, ST_BTN_H, "Next page >", C_PANEL, C_TEXT, UI_SMALL);
@@ -24579,16 +26069,16 @@ static void drawStorage(const uint8_t *cur, const uint8_t *nw, int sel, int nch)
         stTileXY(p, &x, &y);
         const uint8_t *slot = nw + (size_t)i * 8;
         bool changed = memcmp(cur + (size_t)i * 8, slot, 8) != 0;
-        ui_roundRect(x, y, ST_TW, ST_TH, 16, i == sel ? 0xB83A4AD0u : C_PANEL2);
+        ui_roundRect(x, y, ST_TW, ST_TH, 16, i == sel ? uiSurface(true) : uiMix(uiSurface(),C_PANEL2,36));
         if (changed) ui_roundRect(x + ST_TW - 17, y + 7, 10, 10, 5, C_WARN);
         uint16_t id = LE16(slot);
         if (id == 0xFFFE) {
             ui_text(x + (ST_TW - ui_textW("empty", UI_SMALL)) / 2, y + 44, "empty", C_DIM, UI_SMALL);
             continue;
         }
-        drawItemIcon(id, x + 42, y + 6, 52);
+        drawItemIcon(id, x + (slotQty(slot)>1?46:30), y + 6, 52);
         char b[24];
-        snprintf(b, sizeof(b), "%.11s", itemName(id));
+        ui_textFit(b,sizeof(b),itemName(id),UI_SMALL,ST_TW-12);
         ui_text(x + 6, y + 64, b, C_TEXT, UI_SMALL);
         unsigned q = slotQty(slot);
         if (q > 1) { snprintf(b, sizeof(b), "x%u", q); ui_text(x + 6, y + 86, b, C_ACCENT, UI_SMALL); }
@@ -24615,13 +26105,50 @@ static void drawStorage(const uint8_t *cur, const uint8_t *nw, int sel, int nch)
         else snprintf(t, sizeof(t), "id %u", (unsigned)nid);
         ui_text(170, 574, t, C_DIM, UI_SMALL);
     }
-    if (chg) { snprintf(t, sizeof(t), "was: %s", slotName(cs)); ui_text(170, 596, t, C_WARN, UI_SMALL); }
+    if (chg) { snprintf(t, sizeof(t), "was: %s", slotName(cs)); ui_textFit(t,sizeof(t),t,UI_SMALL,372); ui_text(170, 596, t, C_WARN, UI_SMALL); }
     drawButton(560, 520, 190, 50, "Change item", C_ACCENTD, C_TEXT, UI_NORMAL);
     drawButton(770, 520, 170, 50, "Make empty", C_PANEL, C_TEXT, UI_NORMAL);
     drawButton(960, 520, 120, 50, "Undo", chg ? C_PANEL : C_PANEL2, chg ? C_TEXT : C_DIM, UI_NORMAL);
-    snprintf(t, sizeof(t), nch ? "SAVE %d CHANGE%s (R)" : "NO CHANGES", nch, nch == 1 ? "" : "S");
+    snprintf(t, sizeof(t), nch ? "SAVE %d CHANGE%s (ZR)" : "NO CHANGES", nch, nch == 1 ? "" : "S");
     drawButton(560, 586, 520, 56, t, nch ? C_ACCENTD : C_PANEL, nch ? C_TEXT : C_DIM, UI_NORMAL);
+    drawButton(1070, ST_BTN_Y, 180, ST_BTN_H, "Find / Sort (-)", C_PANEL2, C_TEXT, UI_SMALL);
     ui_endFrame();
+}
+
+static void storageLabel(int i, char *a, size_t ac, char *b, size_t bc, char *c, size_t cc, void *)
+{
+    static const char *const t[2] = { "Find an item", "Sort by name" };
+    static const char *const u[2] = { "Jumps to the next slot whose name matches", "Empty slots move to the end; nothing is written until you save" };
+    snprintf(a, ac, "%s", t[i]); snprintf(b, bc, "%s", u[i]);
+    if (cc) c[0] = 0;
+}
+static void storageTools(uint8_t *nw, int &sel)
+{
+    const int r = mePickList("Storage tools", "Find or sort.", 2, storageLabel, NULL, 0, false);
+    if (r == 0) {
+        static char q[32] = "";
+        if (!uiKeyboard("Find in storage: part of an item name", q, sizeof(q), true) || !q[0]) return;
+        for (int step = 1; step <= STORAGE_SLOTS; step++) {
+            const int i = (sel + step) % STORAGE_SLOTS;
+            const uint16_t id = LE16(nw + (size_t)i * 8);
+            if (id != 0xFFFE && findNoCase(itemName(id), q) >= 0) { sel = i; return; }
+        }
+        uiMessage("Find", "Nothing in storage matches.");
+    } else if (r == 1) {
+        if (!uiConfirmEx("Sort home storage?", "Sort the entire storage preview by name and move empty slots to the end? Press R to review before writing.", "Sort", "Cancel", true)) return;
+        std::vector<std::pair<std::string, uint64_t>> items;
+        for (int i = 0; i < STORAGE_SLOTS; i++) {
+            uint64_t raw; memcpy(&raw, nw + (size_t)i * 8, 8);
+            if (LE16(nw + (size_t)i * 8) != 0xFFFE) items.push_back({ itemName(LE16(nw + (size_t)i * 8)), raw });
+        }
+        std::stable_sort(items.begin(), items.end(),
+                         [](const std::pair<std::string, uint64_t> &x, const std::pair<std::string, uint64_t> &y) { return x.first < y.first; });
+        for (int i = 0; i < STORAGE_SLOTS; i++) {
+            if (i < (int)items.size()) memcpy(nw + (size_t)i * 8, &items[i].second, 8);
+            else if (LE16(nw + (size_t)i * 8) != 0xFFFE) makeSlot(nw + (size_t)i * 8, 0xFFFE);
+        }
+        sel = 0;
+    }
 }
 
 static void runStorage(void)
@@ -24642,7 +26169,7 @@ static void runStorage(void)
     AutoFree<uint8_t> freeDec(dec);
     if (!dec) { say("Out of memory."); return; }
     memcpy(dec, raw, pSz);
-    CryptACNH(hdr, dec, pSz);
+    if (pSz != LD_PERS_FILE || !CryptACNH(hdr, dec, pSz)) { say("Unsupported player save. Check the game version in Settings > About. Nothing was changed."); return; }
     Region reg[32];
     int n = findRegions(dec, pSz, reg, 32);
     if (n < 1 || !allHashesValid(dec, reg, n)) { say("Save does not look right. Nothing was changed."); return; }
@@ -24689,6 +26216,7 @@ static void runStorage(void)
             if (tapIn(960, 520, 120, 50)) undo = true;
             if (tapIn(560, 586, 520, 56)) save = true;
         }
+        if ((k & K_MINUS) || tapIn(1070, ST_BTN_Y, 180, ST_BTN_H)) storageTools(nw, sel);
         uint8_t *ns = nw + (size_t)sel * 8;
         const uint8_t *cs = cur + (size_t)sel * 8;
         if (empty) { if (LE16(cs) == 0xFFFE) memcpy(ns, cs, 8); else makeSlot(ns, 0xFFFE); }
@@ -24711,8 +26239,9 @@ static void runStorage(void)
         }
         nch = stCountChanges(cur, nw);
         if (save && nch > 0) {
-            char msg[160];
-            snprintf(msg, sizeof(msg), "%d slot%s will change.\nA backup of your save is made first.", nch, nch == 1 ? "" : "s");
+            char msg[900];
+            snprintf(msg, sizeof(msg), "%d slot%s will change.\n%sA backup of your save is made first.", nch, nch == 1 ? "" : "s",
+                     changeSummary(cur, nw, STORAGE_SLOTS).c_str());
     softenBackup(msg);
             if (uiConfirmEx("Save storage changes?", msg, "Continue", "Cancel")) go = true;
         }
@@ -24828,6 +26357,7 @@ struct Resident {
     bool moving;
     bool forced;               // the ForceMoveOut event flag is set
     bool plaus;                // the record's species / variant / personality are in range
+    int friendship;          // -1 when player 1 has no saved memory
     int houseClaims;           // number of house records whose NPC1 points at this slot
     int houseIndex;            // unique matching house, or paired unused house for a vacant plot
     bool plotAvailable;        // empty resident slot with a safely identified house/plot record
@@ -24931,9 +26461,7 @@ static int writeMainBytes(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz
     if (backupsOn()) {
         printf("Backing up main.dat (10 MB)...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_villager_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "villager", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/main.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/mainHeader.dat", dirOut);
@@ -24957,7 +26485,7 @@ static int writeMainBytes(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz
     memcpy(mod, dec, mSz);
     memcpy(mod + off, want, wantLen);
     WriteLE32(mod + blk.off, Murmur3Hash(mod + blk.off + 4, blk.len));
-    CryptACNH(header, mod, mSz);
+    if (!CryptACNH(header, mod, mSz)) { free(mod); return 3; }
     printf("Writing...\n");
     consoleUpdate(NULL);
     bool wrote = writeLive(MAIN_DAT, mod, mSz);
@@ -24967,8 +26495,8 @@ static int writeMainBytes(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(MAIN_DAT, &vSz);
-        if (back && vSz == mSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == mSz && CryptACNH(header, back, vSz)) {
+
             good = Murmur3Hash(back + blk.off + 4, blk.len) == LE32(back + blk.off) &&
                    memcmp(back + off, want, wantLen) == 0;
             for (size_t i = 0; good && i < mSz; i++) {            // nothing else may differ: the 24 bytes and the block hash
@@ -25044,12 +26572,17 @@ static int writeMoveOut(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz,
 
 static void drawResidents(const Resident *res, int nValid, bool names, int sel)
 {
-    ui_beginFrame("Villagers > Resident browser", "Up/Down: pick   A: edit catchphrase   Y: force move out   B: back");
+    ui_beginFrame("Villagers > Resident browser", "Up/Down: pick   A: catchphrase   X: friendship   Y: move out   B: back");
     drawBackButton("Back");
     char sub[160];
-    snprintf(sub, sizeof(sub), names ? "%d of %d slots recognized."
-                                     : "%d of %d slots recognized. Built-in villager names are available.", nValid, VIL_COUNT);
-    ui_banner(UI_ICON_VILLAGERS, "Residents", sub);
+    snprintf(sub,sizeof(sub),"%d of %d recognised",nValid,VIL_COUNT);
+    ui_banner(UI_ICON_VILLAGERS,"Residents",sub);
+    if (res[sel].state == RS_VALID) {
+        if (res[sel].friendship >= 0) snprintf(sub,sizeof(sub),"Player 1 friendship: %d / 255",res[sel].friendship);
+        else snprintf(sub,sizeof(sub),"No friendship record for player 1");
+        ui_roundRect(84,150,410,40,16,uiSurface());
+        ui_text(102,170-ui_lineH(UI_NORMAL)/2,sub,C_TEXT,UI_NORMAL);
+    }
     bool canEdit = res[sel].state == RS_VALID;
     drawButton(RES_EDIT_X, RES_EDIT_Y, RES_EDIT_W, RES_EDIT_H, "Edit catchphrase", canEdit ? C_ACCENTD : C_PANEL2, canEdit ? C_TEXT : C_DIM, UI_NORMAL);
     drawButton(RES_MOVE_X, RES_MOVE_Y, RES_MOVE_W, RES_MOVE_H, res[sel].forced ? "Cancel move out" : "Force move out",
@@ -25060,16 +26593,18 @@ static void drawResidents(const Resident *res, int nValid, bool names, int sel)
         char buf[48];
         ui_listRow(RES_RX, y, RES_RW, RES_RH, -1, "", NULL, "", C_DIM, i == sel, false);
         snprintf(buf, sizeof(buf), "%d", i + 1);
-        ui_text(RES_RX - 36, y + 8, buf, C_DIM, UI_NORMAL);
+        ui_roundRect(RES_RX-48,y+4,34,34,17,uiSurface(i==sel));
+            ui_text(RES_RX-31-ui_textW(buf,UI_SMALL)/2,y+21-ui_lineH(UI_SMALL)/2,buf,C_TEXT,UI_SMALL);
         const int tx = RES_RX + 18;
-        if (r.state == RS_EMPTY) continue;                      // nobody lives here: leave the row empty
+        if (r.state == RS_EMPTY) { ui_text(tx+44,y+10,r.plotAvailable ? "Available plot" : "Empty slot",C_DIM,UI_SMALL); continue; }
         if (r.state == RS_UNKNOWN) { ui_text(tx, y + 8, "Unrecognized villager", C_WARN, UI_NORMAL); ui_text(790, y + 8, "Not recognized", C_WARN, UI_NORMAL); continue; }
-        if (r.species < 36 && r.variant < 64) ui_icon(0x10000u + (uint32_t)r.species * 64u + r.variant, r.id, RES_RX + 14, y + 3, 36);
+        if (r.species < 36 && r.variant < 64 && !ui_icon(0x10000u + (uint32_t)r.species * 64u + r.variant, r.id, RES_RX + 14, y + 3, 36))
+                ui_iconDraw(UI_ICON_RESIDENTS,RES_RX+14,y+3,36,0xFFFFFFFFu);
         char nm[40];
         ui_textFit(nm, sizeof(nm), r.name ? r.name : (names ? "(not in list)" : r.id), UI_NORMAL, 200);
         ui_shadowText(tx + 44, y + 8, nm, C_TEXT, UI_NORMAL);
-        ui_text(500, y + 8, SPECIES_NAME[r.species], C_TEXT, UI_NORMAL);
-        ui_text(640, y + 8, PERSONALITY[r.personality], C_TEXT, UI_NORMAL);
+        ui_text(385, y + 8, SPECIES_NAME[r.species], C_TEXT, UI_NORMAL);
+        ui_text(595, y + 8, PERSONALITY[r.personality], C_TEXT, UI_NORMAL);
         ui_text(790, y + 8, r.moving ? "Moving out" : "Living here", r.moving ? C_WARN : C_ACCENT, UI_NORMAL);      // status
         {
             char cp[24];
@@ -25078,6 +26613,7 @@ static void drawResidents(const Resident *res, int nValid, bool names, int sel)
             ui_text(RES_RX + RES_RW - 20 - ui_textW(cp, UI_NORMAL), y + 8, cp, has ? C_TEXT : C_DIM, UI_NORMAL);
         }
     }
+    drawButton(RES_MOVE_X - 240, RES_MOVE_Y, RES_MOVE_W, RES_MOVE_H, "Friendship (X)", canEdit ? C_ACCENTD : C_PANEL2, canEdit ? C_TEXT : C_DIM, UI_NORMAL);
     ui_endFrame();
 }
 
@@ -25163,6 +26699,47 @@ static bool toggleMoveOut(int sel, const Resident &r, const uint8_t *raw, const 
     return true;
 }
 
+static bool readHostIdentity(uint8_t town[24], uint8_t player[24]);
+
+// Friendship of one villager towards player 1. Writes one byte through the verified main.dat path.
+static bool editFriendship(int slot, const Resident &r, const uint8_t *raw, const uint8_t *dec, const uint8_t *hdr, size_t mSz, size_t hSz)
+{
+    if (r.state != RS_VALID) { uiMessage("Friendship", "Only a villager this app can identify can be edited."); return false; }
+    uint8_t town[24], player[24];
+    const size_t base = VIL_BASE_VILLAGERS30 + (size_t)slot * VIL_SIZE;
+    if (!readHostIdentity(town, player) || base + VIL_SIZE > mSz) { uiMessage("Friendship", "Could not read your player details. Nothing was changed."); return false; }
+    const int rel = nook_extra::friendshipOffset(dec + base, player);
+    if (rel < 0) { uiMessage("Friendship", "This villager has no memory of player 1 yet. Talk to them in the game first."); return false; }
+    const uint32_t off = (uint32_t)(base + rel);
+    char text[8], title[80];
+    snprintf(text, sizeof(text), "%u", (unsigned)dec[off]);
+    snprintf(title, sizeof(title), "Friendship is %u. Enter 0 to 255", (unsigned)dec[off]);
+    if (!uiKeyboard(title, text, sizeof(text))) return false;
+    char *end = NULL;
+    const long v = strtol(text, &end, 10);
+    if (end == text || *end || v < 0 || v > 255) { uiMessage("Friendship", "Enter a whole number from 0 to 255."); return false; }
+    if (v == dec[off]) return false;
+    char msg[200];
+    snprintf(msg, sizeof(msg), "Player 1 and %s: %u -> %ld (out of 255)\nA backup of your save is made first.", r.name ? r.name : r.id, (unsigned)dec[off], v);
+    softenBackup(msg);
+    if (!uiConfirm("Change friendship?", msg)) return false;
+    Region regs[ISL_MAX_REGIONS];
+    int nReg = 0;
+    if (walkRegionsTo(dec, mSz, off + 1, regs, ISL_MAX_REGIONS, &nReg, 0x10, 180) != 0 || !allHashesValid(dec, regs, nReg)) {
+        uiMessage("Friendship", "The save could not be checked safely. Nothing was changed.");
+        return false;
+    }
+    const uint8_t value = (uint8_t)v;
+    const MainEdit ed = { off, 1, &value };
+    char dir[96] = "";
+    const int res = writeMainEdits(raw, dec, mSz, hdr, hSz, regs, nReg, &ed, 1, "friendship", dir, sizeof(dir));
+    ui_chime(res == 0);
+    uiMessage("Friendship", res == 0 ? "Saved and checked." : res == 1 ? "The check failed, so your original save was put back."
+              : res == 2 ? "The check and the automatic restore failed. Restore main.dat from your backup."
+                         : "Could not make a safe change. Nothing was written.");
+    return true;                                   // the buffers are stale: leave the screen
+}
+
 static void runResidents(void)
 {
     ui_consoleClear();
@@ -25174,6 +26751,14 @@ static void runResidents(void)
     bool names = loadVillagerNames();
     static Resident res[VIL_COUNT];
     int nValid = decodeResidents(m, res);
+    uint8_t hostTown[24],hostPlayer[24];
+    const bool identified = readHostIdentity(hostTown,hostPlayer);
+    for (int i=0;i<VIL_COUNT;i++) {
+        const size_t base = VIL_BASE_VILLAGERS30 + (size_t)i * VIL_SIZE;
+        int rel = identified && res[i].state==RS_VALID && base+VIL_SIZE<=mSz ?
+                  nook_extra::friendshipOffset(m+base,hostPlayer) : -1;
+        res[i].friendship = rel<0 ? -1 : m[base+rel];
+    }
     int sel = 0;
     drawResidents(res, nValid, names, sel);
     while (appletMainLoop()) {
@@ -25186,6 +26771,7 @@ static void runResidents(void)
             if (tapIn(RES_RX, RES_RY + i * RES_RP, RES_RW, RES_RH)) { if (i == sel) edit = true; else sel = i; }
         bool mv = (k & K_Y) != 0 || tapIn(RES_MOVE_X, RES_MOVE_Y, RES_MOVE_W, RES_MOVE_H);
         if (mv) { if (toggleMoveOut(sel, res[sel], raw, m, h, mSz, hSz)) return; drawResidents(res, nValid, names, sel); continue; }
+        if (((k & K_X) || tapIn(RES_MOVE_X - 240, RES_MOVE_Y, RES_MOVE_W, RES_MOVE_H)) && editFriendship(sel, res[sel], raw, m, h, mSz, hSz)) return;
         if (edit && editCatchphrase(sel, res[sel], raw, m, h, mSz, hSz)) return;
         drawResidents(res, nValid, names, sel);
     }
@@ -25204,9 +26790,7 @@ static int writeHotelTickets(const uint8_t *rawOrig, const uint8_t *dec, size_t 
     if (backupsOn()) {
         printf("Backing up the original files...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_write_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "write", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/personal.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/personalHeader.dat", dirOut);
@@ -25222,7 +26806,7 @@ static int writeHotelTickets(const uint8_t *rawOrig, const uint8_t *dec, size_t 
     memcpy(mod, dec, pSz);
     setValue(mod, HOTEL_OFF, target);
     WriteLE32(mod + reg[ri].off, Murmur3Hash(mod + reg[ri].off + 4, reg[ri].len));
-    CryptACNH(header, mod, pSz);
+    if (!CryptACNH(header, mod, pSz)) { free(mod); return 3; }
     printf("Writing...\n");
     consoleUpdate(NULL);
     bool wrote = writeLive(PERSONAL, mod, pSz);
@@ -25232,8 +26816,8 @@ static int writeHotelTickets(const uint8_t *rawOrig, const uint8_t *dec, size_t 
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(PERSONAL, &vSz);
-        if (back && vSz == pSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == pSz && CryptACNH(header, back, vSz)) {
+
             Region r2[32];
             int m2 = findRegions(back, vSz, r2, 32);
             good = m2 == n;
@@ -25286,7 +26870,7 @@ static void runHotelEdit(void)
     AutoFree<uint8_t> freeDec(dec);
     if (!dec) { say("Out of memory."); return; }
     memcpy(dec, raw, pSz);
-    CryptACNH(hdr, dec, pSz);
+    if (pSz != LD_PERS_FILE || !CryptACNH(hdr, dec, pSz)) { say("Unsupported player save. Check the game version in Settings > About. Nothing was changed."); return; }
     Region reg[32];
     int n = findRegions(dec, pSz, reg, 32);
     if (n < 1 || !allHashesValid(dec, reg, n)) { say("Save does not look right. Nothing was changed."); return; }
@@ -25383,9 +26967,7 @@ static int writeDIYRecipes(const uint8_t *rawOrig, const uint8_t *decOrig, size_
     if (backupsOn()) {
         printf("Backing up the original player files...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_write_%lu", (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, "write", time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/personal.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/personalHeader.dat", dirOut);
@@ -25402,7 +26984,7 @@ static int writeDIYRecipes(const uint8_t *rawOrig, const uint8_t *decOrig, size_
         if (changed[i]) diySetKnown(mod, DIY_RECIPES[i].recipeId, wanted[i]);
     for (int k = 0; k < n; k++)
         if (dirty[k]) WriteLE32(mod + reg[k].off, Murmur3Hash(mod + reg[k].off + 4, reg[k].len));
-    CryptACNH(header, mod, pSz);
+    if (!CryptACNH(header, mod, pSz)) { free(mod); return 3; }
 
     printf("Writing recipe changes...\n");
     consoleUpdate(NULL);
@@ -25413,8 +26995,8 @@ static int writeDIYRecipes(const uint8_t *rawOrig, const uint8_t *decOrig, size_
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(PERSONAL, &vSz);
-        if (back && vSz == pSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == pSz && CryptACNH(header, back, vSz)) {
+
             Region r2[32];
             int m2 = findRegions(back, vSz, r2, 32);
             good = m2 == n && allHashesValid(back, r2, m2);
@@ -25487,14 +27069,25 @@ static int diyFilter(const char *q, int *view)
 #define DIY_SEARCH_W 282
 #define DIY_SEARCH_H 40
 
+static bool g_diyMissing = false;
+static int diyView(const char *query, int *view, const bool *cur)
+{
+    int n = diyFilter(query, view);
+    if (!g_diyMissing) return n;
+    int out = 0;
+    for (int i = 0; i < n; i++) if (!cur[view[i]]) view[out++] = view[i];
+    return out;
+}
+
 static void drawDIYRecipes(const int *view, int nView, const bool *cur, const bool *wanted, int sel, int top, const char *query)
 {
     char crumb[120];
     if (g_diyCat >= 0) snprintf(crumb, sizeof(crumb), "DIY Recipes > %s", ICAT_NAME[g_diyCat]);
     else snprintf(crumb, sizeof(crumb), "DIY Recipes > Recipe browser");
-    ui_beginFrame(crumb, "Up/Down: move   Left/Right: page   A: learn / unlearn / add to pockets or storage   X: search   Y: clear   R: save   B: back");
+    ui_beginFrame(crumb, "A: options   X: search   Y: clear   -: missing/all   Left/Right: page   R: save   B: back");
     drawBackButton("Back");
-    ui_panel(24, 78, UI_W - 48, 64, "LEARNED DIY RECIPES");
+    ui_panel(24,78,UI_W-48,64,nullptr);
+    ui_iconDraw(UI_ICON_DIY,40,84,52,0xFFFFFFFFu);
     int learned = 0, changed = 0;
     for (int i = 0; i < DIY_RECIPE_COUNT; i++) {
         if (wanted[i]) learned++;
@@ -25502,19 +27095,19 @@ static void drawDIYRecipes(const int *view, int nView, const bool *cur, const bo
     }
     char stat[128];
     snprintf(stat, sizeof(stat), "%d learned   |   %d change%s waiting", learned, changed, changed == 1 ? "" : "s");
-    ui_text(48, 108, stat, C_ACCENT, UI_NORMAL);
+    ui_text(106,110-ui_lineH(UI_NORMAL)/2,stat,C_ACCENT,UI_NORMAL);
     // search box: shows the words typed, tap it (or press X) to type
     ui_roundRect(DIY_SEARCH_X, DIY_SEARCH_Y, DIY_SEARCH_W, DIY_SEARCH_H, 14, TH(well,0xC8u));
     ui_roundOutline(DIY_SEARCH_X, DIY_SEARCH_Y, DIY_SEARCH_W, DIY_SEARCH_H, 14, C_LINE, 2);
     if (query[0]) {
         char q[40];
-        snprintf(q, sizeof(q), "%.30s", query);
+        ui_textFit(q,sizeof(q),query,UI_NORMAL,DIY_SEARCH_W-32);
         ui_text(DIY_SEARCH_X + 16, DIY_SEARCH_Y + 9, q, C_TEXT, UI_NORMAL);
     } else {
         ui_text(DIY_SEARCH_X + 16, DIY_SEARCH_Y + 9, "Search recipes (X)", C_DIM, UI_NORMAL);
     }
     ui_panel(24, 150, UI_W - 48, 466, NULL);
-    if (nView == 0) ui_text(52, 172, "No recipes match. Press Y to clear the search.", C_DIM, UI_NORMAL);
+    if (nView == 0) ui_text(52, 172, query[0] ? "No matches. Press Y to clear the search." : "No missing recipes here. Press - to see all.", C_DIM, UI_NORMAL);
     for (int row = 0; row < DIY_ROWS; row++) {
         int pos = top + row;
         if (pos >= nView) break;
@@ -25528,17 +27121,20 @@ static void drawDIYRecipes(const int *view, int nView, const bool *cur, const bo
         const char *nm = itemName(DIY_RECIPES[idx].itemId);
         if (!nm || !nm[0]) nm = "(name unavailable)";
         drawItemIcon(DIY_RECIPES[idx].itemId, 116, y + 2, 34);
-        ui_text(160, y + 8, nm, selected ? C_TEXT : C_DIM, UI_NORMAL);
+        char title[128];ui_textFit(title,sizeof(title),nm,UI_NORMAL,830);
+        ui_text(160,y+6,title,selected?C_TEXT:C_DIM,UI_NORMAL);
+        if(wanted[idx]) ui_iconDraw(UI_ICON_OK,UI_W-223,y+5,28,0xFFFFFFFFu);
         const char *state = wanted[idx] ? "LEARNED" : "NOT LEARNED";
-        ui_text(UI_W - 230, y + 8, state, wanted[idx] ? C_ACCENT : C_DIM, UI_SMALL);
+        ui_text(UI_W - 190, y + 9, state, wanted[idx] ? C_ACCENT : C_DIM, UI_SMALL);
         if (wanted[idx] != cur[idx]) ui_glow(UI_W - 250, y + 18, 6, C_WARN);
     }
     int pages = (nView + DIY_ROWS - 1) / DIY_ROWS;
     if (pages < 1) pages = 1;
     snprintf(stat, sizeof(stat), "%d shown   Page %d / %d", nView, top / DIY_ROWS + 1, pages);
-    ui_text(48, 634, stat, C_DIM, UI_SMALL);
+    ui_roundRect(32,624,334,42,16,uiSurface()); ui_text(48,634,stat,C_DIM,UI_SMALL);
     drawButton(900, 624, 300, 42, changed ? "SAVE CHANGES (R)" : "NO CHANGES", changed ? C_ACCENTD : C_PANEL, changed ? C_TEXT : C_DIM, UI_SMALL);
-    scrollBar(UI_W - 50, 160, DIY_ROWS * 41 - 3, top, DIY_ROWS, nView); ui_endFrame();
+    scrollBar(UI_W - 50, 160, DIY_ROWS * 41 - 3, top, DIY_ROWS, nView,false); drawButton(560, 624, 300, 42, g_diyMissing ? "Showing: missing (-)" : "Showing: all (-)", C_PANEL2, C_TEXT, UI_SMALL);
+    ui_endFrame();
 }
 
 static void runDIYRecipesCat(void)
@@ -25559,7 +27155,7 @@ static void runDIYRecipesCat(void)
     AutoFree<uint8_t> freeDec(dec);
     if (!dec) { say("Out of memory."); return; }
     memcpy(dec, raw, pSz);
-    CryptACNH(hdr, dec, pSz);
+    if (pSz != LD_PERS_FILE || !CryptACNH(hdr, dec, pSz)) { say("Unsupported player save. Check the game version in Settings > About. Nothing was changed."); return; }
     Region reg[32];
     int n = findRegions(dec, pSz, reg, 32);
     if (n < 1 || !allHashesValid(dec, reg, n)) { say("Save validation failed. Nothing was changed."); return; }
@@ -25576,19 +27172,21 @@ static void runDIYRecipesCat(void)
     for (int i = 0; i < DIY_RECIPE_COUNT; i++) cur[i] = wanted[i] = diyKnown(dec, DIY_RECIPES[i].recipeId);
 
     char query[40] = "";
-    int nView = diyFilter(query, view);
+    int nView = diyView(query, view, cur);
     int sel = 0, top = 0;
+    g_diyMissing = false;
     for (;;) {
         int changed = 0;
         for (int i = 0; i < DIY_RECIPE_COUNT; i++) if (cur[i] != wanted[i]) changed++;
         drawDIYRecipes(view, nView, cur, wanted, sel, top, query);
-        uint32_t k = uiKeys(); touchScroll(sel, top, nView, DIY_ROWS, 41);
+        uint32_t k = uiKeys(); touchScroll(sel, top, nView, DIY_ROWS,41,36,160,UI_W-96);
         if ((k & (K_B | K_PLUS)) || backTapped()) {
             if (changed && !uiConfirmEx("Leave without saving?", "Your changes have not been saved yet.", "Leave", "Stay")) continue;
             break;
         }
         bool wantSearch = (k & K_X) != 0;
-        if (k & K_Y) { query[0] = 0; nView = diyFilter(query, view); sel = top = 0; }
+        if ((k & K_MINUS) || tapIn(560, 624, 300, 42)) { g_diyMissing = !g_diyMissing; nView = diyView(query, view, cur); sel = top = 0; }
+        if (k & K_Y) { query[0] = 0; nView = diyView(query, view, cur); sel = top = 0; }
         if (nView > 0) {
             if (k & K_UP)    sel = (sel + nView - 1) % nView;
             if (k & K_DOWN)  sel = (sel + 1) % nView;
@@ -25637,7 +27235,7 @@ static void runDIYRecipesCat(void)
                     raw = readFile(PERSONAL, &pSz);
                     hdr = readFile(PERSONAL_HDR, &hSz);
                     dec = (raw && hdr && hSz >= 0x300) ? (uint8_t *)malloc(pSz) : NULL;
-                    if (dec) { memcpy(dec, raw, pSz); CryptACNH(hdr, dec, pSz); n = findRegions(dec, pSz, reg, 32); }
+                    if (dec) { memcpy(dec, raw, pSz); n = pSz == LD_PERS_FILE && CryptACNH(hdr, dec, pSz) ? findRegions(dec, pSz, reg, 32) : 0; }
                     if (!dec || n < 1 || !allHashesValid(dec, reg, n)) {
                         say("Could not re-read the save after the change.\nGo back and open DIY Recipes again.");
                         return;
@@ -25651,15 +27249,20 @@ static void runDIYRecipesCat(void)
             snprintf(tmp, sizeof(tmp), "%s", query);
             if (uiKeyboard("Search DIY recipes: item name words", tmp, sizeof(tmp), true)) {
                 snprintf(query, sizeof(query), "%s", tmp);
-                nView = diyFilter(query, view);
+                nView = diyView(query, view, cur);
                 sel = top = 0;
             }
             continue;
         }
         if (wantSave) {
             if (!changed) continue;
-            char msg[160];
-            snprintf(msg, sizeof(msg), "%d recipe%s will change.\nA backup of your save is made first.", changed, changed == 1 ? "" : "s");
+            std::string what;
+            int listed = 0;
+            for (int i = 0; i < DIY_RECIPE_COUNT && listed < 5; i++)
+                if (cur[i] != wanted[i]) { what += std::string(wanted[i] ? "Learn " : "Forget ") + itemName(DIY_RECIPES[i].itemId) + "\n"; listed++; }
+            if (changed > listed) what += "and " + std::to_string(changed - listed) + " more\n";
+            char msg[900];
+            snprintf(msg, sizeof(msg), "%d recipe%s will change.\n%sA backup of your save is made first.", changed, changed == 1 ? "" : "s", what.c_str());
     softenBackup(msg);
             if (!uiConfirmEx("Save recipe changes?", msg, "Continue", "Cancel")) continue;
             char dir[96];
@@ -25703,11 +27306,11 @@ static void runDIYRecipes(void)
 static void newestBackupText(char *out, size_t cap)
 {
     unsigned long best = 0;
-    for (int i = 0; i < g_dash.backups && i < 64; i++) if (g_blist[i].ts > best) best = g_blist[i].ts;
+    for (int i = 0; i < g_dash.backups; i++) if (g_blist[i].ts > best) best = g_blist[i].ts;
     if (best == 0) { snprintf(out, cap, "None yet"); return; }
     time_t t = (time_t)best;
     struct tm *tmv = gmtime(&t);
-    if (tmv) strftime(out, cap, "%Y-%m-%d %H:%M UTC", tmv); else snprintf(out, cap, "Unknown");
+    if (tmv) strftime(out, cap, "%Y-%m-%d %H:%M:%S UTC", tmv); else snprintf(out, cap, "Unknown");
 }
 // Official public-beta release source. The checker is manual-only: it never runs
 // at startup, and downloads or replaces files only after the user confirms.
@@ -25808,18 +27411,21 @@ static void showRelease(const nook_update::Release &rel, const char *headline, b
                                                        : "Up/Down: scroll     B: back");
         drawBackButton("Back");
         ui_panel(24, 84, UI_W - 48, 110, NULL);
-        ui_text(52, 100, headline, C_TEXT, UI_NORMAL);
-        ui_text(52, 148, canInstall ? "" : rel.page.c_str(), C_DIM, UI_SMALL);
+        char status[256];
+        ui_textFit(status,sizeof(status),headline,UI_NORMAL,canInstall ? 854 : 1160);
+        ui_text(52,100,status,C_TEXT,UI_NORMAL);
+        ui_textFit(status,sizeof(status),canInstall ? "" : rel.page.c_str(),UI_SMALL,1160);
+        ui_text(52,148,status,C_DIM,UI_SMALL);
         ui_panel(24, 210, UI_W - 48, 392, "RELEASE NOTES");
         for (int i = 0; i < rows && top + i < (int)lines.size(); ++i)
             ui_text(52, 256 + i * 30, lines[top + i].c_str(), C_TEXT, UI_SMALL);
         if (canInstall) ui_button(UI_W - 344, 118, 296, 52, "Download & Install", C_ACCENTD, 0xFFFFFFFFu, UI_NORMAL);
         scrollBar(UI_W - 44, 256, rows * 30, top, rows, (int)lines.size()); ui_endFrame();
-        const uint32_t k = uiKeys(); top += dragSteps(30); if (top > last) top = last; if (top < 0) top = 0;
+        const uint32_t k = uiKeys(); if(g_tStartY>=256 && g_tStartY<602) top += dragSteps(30); if (top > last) top = last; if (top < 0) top = 0;
         if ((k & K_UP) && top > 0) --top;
         if ((k & K_DOWN) && top < last) ++top;
-        if (canInstall && ((k & K_A) || tapIn(UI_W - 344, 118, 296, 52))) { runUpdateInstall(rel); return; }
         if ((k & (K_B | K_PLUS)) || backTapped()) return;
+        if (canInstall && ((k & K_A) || tapIn(UI_W - 344, 118, 296, 52))) { runUpdateInstall(rel); return; }
     }
 }
 
@@ -25911,6 +27517,27 @@ static void runGithubUpdateCheck(void)
     showRelease(rel, head, canInstall);
 }
 
+struct EditorSettings {
+    bool anim, backup, music, clock, contrast, sounds;
+    int theme;
+};
+static EditorSettings currentSettings()
+{
+    return {ui_animOn(),ui_autoBackup(),ui_musicOn(),ui_clockOn(),ui_contrastOn(),ui_soundsOn(),ui_themeSetting()};
+}
+static void applyEditorSettings(const EditorSettings &v)
+{
+    ui_setAnim(v.anim); ui_setAutoBackup(v.backup); ui_setMusic(v.music);
+    ui_setClock(v.clock); ui_setContrast(v.contrast); ui_setSounds(v.sounds);
+    if (v.theme != ui_themeSetting()) ui_setThemeSetting(v.theme);
+}
+static void commitSettings(const EditorSettings &previous)
+{
+    if (ui_settingsSave()) return;
+    applyEditorSettings(previous);
+    uiMessage("Settings unchanged","Could not save settings. Check the SD card and available space, then try again.");
+}
+
 static void runAbout(void)
 {
     size_t pSz = 0, mSz = 0;
@@ -25927,8 +27554,13 @@ static void runAbout(void)
     bool verOk = hm.ok && revisionIs30(hm.saveRev);
     if (verOk)       snprintf(ver, sizeof(ver), "Animal Crossing %s", REV30_NAMES[hm.saveRev - 31]);
     else if (hm.ok)  snprintf(ver, sizeof(ver), "Not a version this app knows (rev %u)", (unsigned)hm.saveRev);
-    else             snprintf(ver, sizeof(ver), "Could not be read. Check the save files on the SD card.");
-    snprintf(files, sizeof(files), "%s", v30 ? "Matches 3.0.x" : "This save is from a different game version, so editing is turned off");
+    else             snprintf(ver, sizeof(ver), "Could not read the island save header.");
+    SaveHeader hp;
+    readSaveHeader(PERSONAL_HDR,&hp);
+    v30 = v30 && hp.ok && verOk && hp.saveRev == hm.saveRev;
+    if (!hp.ok || !hm.ok) snprintf(files,sizeof(files),"A save header could not be read.");
+    else snprintf(files,sizeof(files),"Island rev %u / player rev %u  -  %s",(unsigned)hm.saveRev,(unsigned)hp.saveRev,
+                  v30 ? "Matching layout" : "Check version and file sizes");
     if (g_itemCount > 0) snprintf(names, sizeof(names), "%d loaded", g_itemCount);
     else                 snprintf(names, sizeof(names), "Not found");
     snprintf(bk, sizeof(bk), "%d on the SD card", g_dash.backups);
@@ -25936,7 +27568,7 @@ static void runAbout(void)
     switch (g_dash.hotelState) {
         case HT_OK:           snprintf(hotel, sizeof(hotel), "Readable: %u tickets", (unsigned)g_dash.hotelVal); break;
         case HT_UNINIT:       snprintf(hotel, sizeof(hotel), "Not set up yet, so there is nothing to edit"); break;
-        case HT_NOT_V30:      snprintf(hotel, sizeof(hotel), "Not the 3.0.0 save, so it cannot be read"); break;
+        case HT_NOT_V30:      snprintf(hotel, sizeof(hotel), "Unsupported save layout"); break;
         case HT_BAD_CHECKSUM: snprintf(hotel, sizeof(hotel), "This save could not be read, so editing is turned off to keep it safe"); break;
         default:              snprintf(hotel, sizeof(hotel), "Not read yet: open Home first"); break;
     }
@@ -25965,15 +27597,18 @@ static void runAbout(void)
         for (int i = 0; i < 7; i++) {
             int ry = 300 + i * 44;
             ui_text(52, ry + 8, key[i], C_DIM, UI_SMALL);
-            ui_text(330, ry, val[i], col[i], UI_NORMAL);
+            ui_text(330,ry,val[i],col[i],ui_textW(val[i],UI_NORMAL)>880 ? UI_SMALL : UI_NORMAL);
             if (i < 6) ui_fill(52, ry + 38, UI_W - 104, 1, C_LINE);
         }
         ui_endFrame();
         if (!appletMainLoop()) break;
         uint32_t k = uiKeys();
         if (k & K_X) {
-            if (uiConfirm("Reset settings?", "Music, animations and automatic backups go back to on. Your save is not changed."))
-                { ui_setMusic(true); ui_setAnim(true); ui_setAutoBackup(true); ui_settingsSave(); }
+            if (uiConfirmEx("Reset all settings?", "Use Sunny Island, normal contrast and turn on animations, music, sounds, clock and automatic backups? Saved items, labels and game data stay untouched.", "Reset", "Cancel", true)) {
+                const auto previous = currentSettings();
+                applyEditorSettings({true,true,true,true,false,true,THEME_SUNNY});
+                commitSettings(previous);
+            }
         }
         if ((k & (K_B | K_A | K_PLUS)) || backTapped()) break;
     }
@@ -26050,13 +27685,60 @@ static void utf16Name(const uint8_t *p, char *out, size_t cap)
     out[n] = 0;
 }
 
+// Build display-only house labels for the 3D map. Building type IDs 1-8 are player
+// houses and 9-18 are the ten villager-house slots. Villager ownership is resolved
+// through each house record's NPC1 field, not by assuming resident slot == house slot.
+static void meLoadHouseLabels(MapEd &e)
+{
+    memset(e.houseLabels, 0, sizeof(e.houseLabels));
+    memset(e.houseLabelValid, 0, sizeof(e.houseLabelValid));
+    if (!e.c.dec || e.c.mSz < NPCHOUSE_BASE + (size_t)VIL_COUNT * NPCHOUSE_SIZE) return;
+
+    if (g_nVNames == 0) loadVillagerNames();
+    static Resident residents[VIL_COUNT];
+    decodeResidents(e.c.dec, residents);
+    for (int h = 0; h < VIL_COUNT; h++) {
+        const int slot = (int8_t)e.c.dec[NPCHOUSE_BASE + (size_t)h * NPCHOUSE_SIZE + HOUSE_NPC1];
+        if (slot < 0 || slot >= VIL_COUNT) continue;
+        const Resident &r = residents[slot];
+        if (r.state != RS_VALID || !r.name || !r.name[0]) continue;
+        snprintf(e.houseLabels[8 + h], sizeof(e.houseLabels[8 + h]), "%s", r.name);
+        e.houseLabelValid[8 + h] = true;
+    }
+
+    // Each player house corresponds to Villager0..Villager7. Read only profiles
+    // that actually have a player-house building on this island.
+    bool playerHousePresent[8] = { false, false, false, false, false, false, false, false };
+    for (int b = 0; b < mapm::BLD_COUNT; b++) {
+        const uint8_t *record = e.m.bldAt(b);
+        const int id = record ? mapm::rd16(record) : 0;
+        if (id >= 1 && id <= 8) playerHousePresent[id - 1] = true;
+    }
+    for (int i = 0; i < 8; i++) {
+        if (!playerHousePresent[i]) continue;
+        char path[80], headerPath[88];
+        snprintf(path, sizeof(path), SAVE_ROOT "/Villager%d/personal.dat", i);
+        snprintf(headerPath, sizeof(headerPath), SAVE_ROOT "/Villager%d/personalHeader.dat", i);
+        size_t dataSize = 0, headerSize = 0;
+        uint8_t *data = readFile(path, &dataSize);
+        uint8_t *header = readFile(headerPath, &headerSize);
+        if (data && header && dataSize == PERS_SIZE && headerSize >= 0x300 && CryptACNH(header, data, dataSize)) {
+
+            utf16Name(data + PERS_PLAYERNAME, e.houseLabels[i], sizeof(e.houseLabels[i]));
+            e.houseLabelValid[i] = e.houseLabels[i][0] != 0;
+        }
+        free(data);
+        free(header);
+    }
+}
+
 static void loadIslandNames(IslandInfo *o)
 {
     size_t pSz = 0, hSz = 0;
     uint8_t *d = readFile(PERSONAL, &pSz);
     uint8_t *h = readFile(PERSONAL_HDR, &hSz);
-    if (d && h && pSz == PERS_SIZE && hSz >= 0x300) {
-        CryptACNH(h, d, pSz);
+    if (d && h && pSz == PERS_SIZE && hSz >= 0x300 && CryptACNH(h, d, pSz)) {
+
         utf16Name(d + PERS_TOWNNAME, o->town, sizeof(o->town));
         utf16Name(d + PERS_PLAYERNAME, o->player, sizeof(o->player));
         o->namesOk = o->town[0] != 0;
@@ -26315,9 +27997,7 @@ static int writeMainEdits(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz
     if (backupsOn()) {
         printf("Backing up main.dat (10 MB)...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
-        snprintf(dirOut, dirOutSz, SD_BACKUP_DIR "/before_%s_%lu", tag, (unsigned long)time(NULL));
-        mkdir(dirOut, 0777);
+        if (!reserveBackupDir(dirOut, dirOutSz, tag, time(NULL))) return 3;
         char p1[200], p2[200];
         snprintf(p1, sizeof(p1), "%s/main.dat", dirOut);
         snprintf(p2, sizeof(p2), "%s/mainHeader.dat", dirOut);
@@ -26334,7 +28014,7 @@ static int writeMainEdits(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz
     for (int i = 0; i < nEd; i++) memcpy(mod + ed[i].off, ed[i].data, ed[i].len);
     for (int r = 0; r < nReg; r++)
         if (dirty[r]) WriteLE32(mod + regs[r].off, Murmur3Hash(mod + regs[r].off + 4, regs[r].len));
-    CryptACNH(header, mod, mSz);
+    if (!CryptACNH(header, mod, mSz)) { free(mod); return 3; }
 
     printf("Writing...\n");
     consoleUpdate(NULL);
@@ -26345,8 +28025,8 @@ static int writeMainEdits(const uint8_t *rawOrig, const uint8_t *dec, size_t mSz
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(MAIN_DAT, &vSz);
-        if (back && vSz == mSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == mSz && CryptACNH(header, back, vSz)) {
+
             good = true;
             for (int r = 0; good && r < nReg; r++)
                 if (dirty[r] && Murmur3Hash(back + regs[r].off + 4, regs[r].len) != LE32(back + regs[r].off)) good = false;
@@ -26559,22 +28239,18 @@ static bool turnipHistoryAppend(const uint32_t *v)
     TurnipHistoryRecord &r = records[count++]; r.stamp = (uint32_t)now; r.buy = v[0];
     memcpy(r.sell, v + 1, sizeof(r.sell));
 
-    const char *tmpPath = TURNIP_HISTORY_PATH ".tmp";
-    f = fopen(tmpPath, "wb"); if (!f) return false;
     uint32_t magic = TURNIP_HISTORY_MAGIC, n = (uint32_t)count;
-    bool ok = fwrite(&magic, sizeof(magic), 1, f) == 1 &&
-              fwrite(&n, sizeof(n), 1, f) == 1 &&
-              fwrite(records, sizeof(records[0]), count, f) == count;
-    if (ok && fflush(f) != 0) ok = false;
-    if (fclose(f) != 0) ok = false;
-    if (!ok) { remove(tmpPath); return false; }
-    if (rename(tmpPath, TURNIP_HISTORY_PATH) != 0) { remove(tmpPath); return false; }
-    return true;
+    std::string payload(sizeof(magic) + sizeof(n) + count * sizeof(records[0]), '\0');
+    memcpy(&payload[0], &magic, sizeof(magic));
+    memcpy(&payload[sizeof(magic)], &n, sizeof(n));
+    if (count) memcpy(&payload[sizeof(magic) + sizeof(n)], records, count * sizeof(records[0]));
+    return nook_extra::replaceFile(TURNIP_HISTORY_PATH, payload.data(), payload.size());
 }
 
 // Load the newest bounded history snapshots. Invalid/truncated files are rejected, never trusted as graph data.
 static size_t turnipHistoryLoad(TurnipHistoryRecord *out, size_t cap)
 {
+    nook_extra::recoverFile(TURNIP_HISTORY_PATH);
     FILE *f = fopen(TURNIP_HISTORY_PATH, "rb");
     if (!f) return 0;
     uint32_t magic = 0, n = 0;
@@ -26643,12 +28319,12 @@ static void runTurnipPrices(void)
         // A shorter heading prevents collision with the banner summary; the
         // buy/best figures are already presented together in that summary.
         ui_panel(54, 206, 1172, 198, "WEEKLY SELL PRICE");
-        ui_roundRect(84, 248, 1112, 96, 18, 0xDCEFDDA8u);
+        ui_roundRect(190,248,1006,96,18,0xDCEFDDA8u);
 
         uint32_t lo = vals[1], hi = vals[1];
         for (int i = 2; i <= 14; ++i) { if (vals[i] < lo) lo = vals[i]; if (vals[i] > hi) hi = vals[i]; }
         uint32_t span = hi > lo ? hi - lo : (hi ? hi : 1);
-        const int chartX = 112, chartY = 254, chartW = 1050, chartH = 82;
+        const int chartX = 206, chartY = 254, chartW = 960, chartH = 82;
         const int baseY = chartY + chartH;
         // Soft island-market grid and axis guides.
         for (int gy = 0; gy <= 3; ++gy) {
@@ -26656,8 +28332,8 @@ static void runTurnipPrices(void)
             ui_roundRect(chartX, yy, chartW, 1, 1, 0x76A88B60u);
         }
         char axis[32];
-        snprintf(axis, sizeof(axis), "%u", (unsigned)hi); ui_text(60, chartY - 3, axis, C_DIM, UI_SMALL);
-        snprintf(axis, sizeof(axis), "%u", (unsigned)lo); ui_text(60, baseY - 12, axis, C_DIM, UI_SMALL);
+        snprintf(axis,sizeof(axis),"%u",(unsigned)hi); char axisFit[32]; ui_textFit(axisFit,sizeof(axisFit),axis,UI_SMALL,118); ui_text(66,chartY-3,axisFit,C_DIM,UI_SMALL);
+        snprintf(axis,sizeof(axis),"%u",(unsigned)lo); ui_textFit(axisFit,sizeof(axisFit),axis,UI_SMALL,118); ui_text(66,baseY-12,axisFit,C_DIM,UI_SMALL);
         int px[14], py[14];
         for (int i = 0; i < 14; ++i) {
             px[i] = chartX + 12 + i * (chartW - 24) / 13;
@@ -26692,6 +28368,9 @@ static void runTurnipPrices(void)
             ui_glow(gx, gy, 15, 0xFFF0B980u);
             ui_roundRect(gx - 4, gy - 4, 8, 8, 4, 0xFFF9D7FFu);
         }
+        char buy[64]; snprintf(buy,sizeof(buy),"Buy price: %u Bells (A)",(unsigned)vals[0]);
+        ui_button(82,350,340,42,buy,sel==0?C_ACCENTD:C_PANEL2,C_TEXT,UI_SMALL);
+        if(sel==0) ui_roundOutline(82,350,340,42,16,C_ACCENT,3);
         static const char *period[14] = { "Sun AM", "Sun PM", "Mon AM", "Mon PM", "Tue AM", "Tue PM", "Wed AM", "Wed PM", "Thu AM", "Thu PM", "Fri AM", "Fri PM", "Sat AM", "Sat PM" };
         // Two compact, fully visible rows: every AM/PM price is shown without scrolling.
         for (int i = 0; i < 14; ++i) {
@@ -26709,7 +28388,7 @@ static void runTurnipPrices(void)
             ui_roundRect(x, y, 158, 58, 13, cardFill);
             ui_roundOutline(x, y, 158, 58, 13, cardBorder, selectedPrice ? 3 : 2);
             ui_text(x + 9, y + 5, period[i], labelColor, UI_SMALL);
-            ui_text(x + 9, y + 29, price, priceColor, UI_SMALL);
+            char priceFit[48]; ui_textFit(priceFit,sizeof(priceFit),price,UI_SMALL,140); ui_text(x+9,y+29,priceFit,priceColor,UI_SMALL);
         }
         // Dedicated information strip: keep pattern, fever start and history
         // inside opaque cards so the island background cannot obscure the text.
@@ -26717,6 +28396,8 @@ static void runTurnipPrices(void)
         const int infoY = 594;
         ui_roundRect(72, infoY, 350, 54, 12, 0xFFF4DFFFu);
         ui_roundRect(438, infoY, 300, 54, 12, 0xFFF4DFFFu);
+        if(sel==15) ui_roundOutline(72,infoY,350,54,12,0xE56F5FFFu,3);
+        if(sel==16) ui_roundOutline(438,infoY,300,54,12,0xE56F5FFFu,3);
         ui_roundRect(754, infoY, 454, 54, 12, 0xFFF4DFFFu);
         char patternValue[96], feverValue[64], historyValue[128];
         snprintf(patternValue, sizeof(patternValue), "Pattern: %s", TURNIP_PATTERNS[vals[15]]);
@@ -26752,7 +28433,7 @@ static void runTurnipPrices(void)
             int x = 52 + col * 168, y = 416 + row * 68;
             if (tapIn(x, y, 158, 58)) { if (sel == i + 1) change = true; else sel = i + 1; }
         }
-        if (tapIn(82, 222, 300, 28)) { if (sel == 0) change = true; else sel = 0; }
+        if (tapIn(82,350,340,42)) { if (sel == 0) change = true; else sel = 0; }
         if (tapIn(72, 594, 350, 54)) { if (sel == 15) change = true; else sel = 15; }
         if (tapIn(438, 594, 300, 54)) { if (sel == 16) change = true; else sel = 16; }
         if (!change) continue;
@@ -26838,13 +28519,13 @@ static void drawIsland(const IslandInfo &in, int sel)
     char ab[48]; const char *av = "Not available"; uint32_t ac = C_DIM;
     if (in.airport >= 0 && in.airport <= 3) { av = AIRPORT_NAME[in.airport]; ac = C_ACCENT; }
     else if (in.airport > 3) { snprintf(ab, sizeof(ab), "Not recognized (%d)", in.airport); av = ab; ac = C_WARN; }
-    ui_listRow(ISL_LX, islRowY(ISL_ROW_AIRPORT), ISL_LW, ISL_RH, UI_ICON_ISLAND, "Airport theme", "Color of the airport", av, ac, sel == ISL_ROW_AIRPORT, true);
+    ui_listRow(ISL_LX, islRowY(ISL_ROW_AIRPORT), ISL_LW, ISL_RH, UI_ICON_THEME, "Airport theme", "Color of the airport", av, ac, sel == ISL_ROW_AIRPORT, true);
     char lb[48]; const char *lv = "Not available"; uint32_t lc = C_DIM;
     if (in.loanOk) { fmtNum(num, sizeof(num), in.loan); snprintf(lb, sizeof(lb), in.loan ? "%s Bells" : "Paid off", num); lv = lb; lc = C_ACCENT; }
     ui_listRow(ISL_LX, islRowY(ISL_ROW_LOAN), ISL_LW, ISL_RH, UI_ICON_BANK, "House loan", "What you still owe", lv, lc, sel == ISL_ROW_LOAN, true);
     char rb[32]; const char *rv = "Check save"; uint32_t rc = C_WARN;
     if (in.extrasOk) { snprintf(rb, sizeof(rb), "%d items", in.recycleItems); rv = rb; rc = C_ACCENT; }
-    ui_listRow(ISL_LX, islRowY(ISL_ROW_RECYCLE), ISL_LW, ISL_RH, UI_ICON_ISLAND, "Recycle bin", "Remove items you have thrown away", rv, rc, sel == ISL_ROW_RECYCLE, true);
+    ui_listRow(ISL_LX, islRowY(ISL_ROW_RECYCLE), ISL_LW, ISL_RH, UI_ICON_TRASH, "Recycle bin", "Remove items you have thrown away", rv, rc, sel == ISL_ROW_RECYCLE, true);
 
     // read-only facts
     const int RX = 700, RW = 520;
@@ -26930,7 +28611,7 @@ static void runRecycleBinEditor(void)
         drawBackButton("Back");
         char banner[128];
         snprintf(banner, sizeof(banner), "%d items in the recycle bin", filled);
-        ui_banner(UI_ICON_ISLAND, "Recycle bin", banner);
+        ui_banner(UI_ICON_TRASH, "Recycle bin", banner);
         for (int row = 0; row < VIS && top + row < ISL_RECYCLE_SLOTS; row++) {
             int i = top + row;
             uint16_t id = LE16(bin + i * 8);
@@ -26942,11 +28623,11 @@ static void runRecycleBinEditor(void)
         }
         ui_noteLine(RY + VIS * RP + 6,
                     dirty ? "Unsaved changes. Press Y to write them to your save."
-                          : "Nothing is written until you press Y. A backup is made first.",
+                          : (backupsOn() ? "Y: review changes before saving with a backup." : "Y: review changes. Automatic backups are OFF."),
                     dirty ? C_WARN : C_DIM);
         scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, ISL_RECYCLE_SLOTS); ui_endFrame();
         if (!appletMainLoop()) break;
-        uint32_t k = uiKeys(); touchScroll(sel, top, ISL_RECYCLE_SLOTS, VIS, RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, ISL_RECYCLE_SLOTS,VIS,RP,RX,RY,RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) {
             if (!dirty || uiConfirmEx("Recycle bin", "Discard your unsaved changes?", "Discard", "Keep editing")) break;
             continue;
@@ -27276,7 +28957,7 @@ static bool campsiteScreen(IslCtx &c)
         if (o == 1) {
             if (status != 3) { uiMessage("Campsite", "The campsite is already empty."); continue; }
             buf[0] = 2; buf[4] = 0; buf[5] = 0x23;
-            snprintf(q, sizeof(q), "Make the campsite empty?\nA backup is made first, and the save is checked after writing.");
+            snprintf(q, sizeof(q), "Make the campsite empty?\nA backup is made first. The save is checked after writing.");
         } else {
             uint8_t sp = status == 3 ? species : 0, va = status == 3 ? variant : 0;
             if (!pickCamper(&sp, &va)) continue;
@@ -27285,7 +28966,7 @@ static bool campsiteScreen(IslCtx &c)
             if (islSavedDay(c.dec, &y, &m, &d)) { buf[0x110] = (uint8_t)(y & 0xFF); buf[0x111] = (uint8_t)(y >> 8); buf[0x112] = (uint8_t)m; buf[0x113] = (uint8_t)d; }
             char nm[40], sd[40];
             camperText(sp, va, nm, sizeof(nm), sd, sizeof(sd));
-            snprintf(q, sizeof(q), "Put %s (%s) at the campsite?\nA backup is made first, and the save is checked after writing.", nm, sd);
+            snprintf(q, sizeof(q), "Put %s (%s) at the campsite?\nA backup is made first. The save is checked after writing.", nm, sd);
         }
         if (memcmp(buf, c.dec + CAMP_BASE, CAMP_BYTES) == 0) { uiMessage("Campsite", "That is already how it is."); continue; }
         MainEdit e = { CAMP_BASE, CAMP_BYTES, buf };
@@ -27367,7 +29048,7 @@ static void runVisitorsView(void)
         WriteLE32(a, (uint32_t)pick); WriteLE32(b, (uint32_t)pick);
         MainEdit ed[2] = { { VIS_BASE + 4u * (uint32_t)day, 4, a }, { VIS_BASE + VIS_SCHED_OFF + 4u * (uint32_t)day, 4, b } };
         char q[220];
-        snprintf(q, sizeof(q), "Change the visitor on %s to %s?\nA backup is made first, and the save is checked after writing.", head + 14, VISITOR_NAMES[pick]);
+        snprintf(q, sizeof(q), "Change the visitor on %s to %s?\nA backup is made first. The save is checked after writing.", head + 14, VISITOR_NAMES[pick]);
         if (islCtxWrite(c, "Visitors", "visitors", q, ed, 2)) reload = true;
         ui_setCrumb("Island Data > Visitors");
     }
@@ -27386,8 +29067,8 @@ static bool playerNameOf(int slot, char *out, size_t cap)
     uint8_t *d = readFile(p, &pSz);
     uint8_t *hd = readFile(h, &hSz);
     bool ok = false;
-    if (d && hd && pSz == PERS_SIZE && hSz >= 0x300) {
-        CryptACNH(hd, d, pSz);
+    if (d && hd && pSz == PERS_SIZE && hSz >= 0x300 && CryptACNH(hd, d, pSz)) {
+
         utf16Name(d + PERS_PLAYERNAME, out, cap);
         ok = out[0] != 0;
     }
@@ -27435,7 +29116,7 @@ static void runPlayerHousesView(void)
         }
         scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, PHOUSE_COUNT); ui_endFrame();
         if (!appletMainLoop()) break;
-        uint32_t k = uiKeys(); touchScroll(sel, top, PHOUSE_COUNT, VIS, RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, PHOUSE_COUNT,VIS,RP,RX,RY,RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) break;
         if ((k & K_UP) && sel > 0) sel--;
         if ((k & K_DOWN) && sel < PHOUSE_COUNT - 1) sel++;
@@ -27459,7 +29140,7 @@ static void runPlayerHousesView(void)
         WriteLE32(nb, (uint32_t)(pick + 1));
         MainEdit e = { PHOUSE_BASE + (uint32_t)sel * PHOUSE_SIZE, 4, nb };
         char q[240];
-        snprintf(q, sizeof(q), "Change %s from level %u to level %d?\nThe rooms are kept as they are. A backup is made first, and the save is checked after writing.",
+        snprintf(q, sizeof(q), "Change %s from level %u to level %d?\nThe rooms are kept as they are. A backup is made first. The save is checked after writing.",
                  title[sel], (unsigned)level[sel], pick + 1);
         if (islCtxWrite(c, "Player Houses", "player house", q, &e, 1)) reload = true;
         ui_setCrumb("Island Data > Player Houses");
@@ -27536,8 +29217,8 @@ static bool readHostIdentity(uint8_t town[24], uint8_t player[24])
     uint8_t *d = readFile(PERSONAL, &pSz);
     uint8_t *h = readFile(PERSONAL_HDR, &hSz);
     bool ok = false;
-    if (d && h && pSz == PERS_SIZE && hSz >= 0x300) {
-        CryptACNH(h, d, pSz);
+    if (d && h && pSz == PERS_SIZE && hSz >= 0x300 && CryptACNH(h, d, pSz)) {
+
         memcpy(town, d + PERS_ID, 24);
         memcpy(player, d + PERS_ID + 0x1C, 24);
         ok = LE32(town) != 0 && LE16(town + 4) != 0 && LE32(player) != 0 && LE16(player + 4) != 0;
@@ -27649,7 +29330,8 @@ static int pickResidentSlot(const Resident *res)
             char buf[48];
             ui_listRow(RES_RX, y, RES_RW, RES_RH, -1, "", NULL, "", C_DIM, i == sel, false);
             snprintf(buf, sizeof(buf), "%d", i + 1);
-            ui_text(RES_RX - 36, y + 8, buf, C_DIM, UI_NORMAL);
+            ui_roundRect(RES_RX-48,y+4,34,34,17,uiSurface(i==sel));
+            ui_text(RES_RX-31-ui_textW(buf,UI_SMALL)/2,y+21-ui_lineH(UI_SMALL)/2,buf,C_TEXT,UI_SMALL);
             const int tx = RES_RX + 18;
             if (r.state != RS_VALID) {
                 bool availablePlot = r.state == RS_EMPTY && r.plotAvailable;
@@ -27659,12 +29341,13 @@ static int pickResidentSlot(const Resident *res)
                 ui_text(UI_W - 60 - ui_textW(status, UI_NORMAL), y + 8, status, availablePlot ? C_ACCENT : r.state == RS_EMPTY ? C_DIM : C_WARN, UI_NORMAL);
                 continue;
             }
-            if (r.species < 36 && r.variant < 64) ui_icon(0x10000u + (uint32_t)r.species * 64u + r.variant, r.id, RES_RX + 14, y + 3, 36);
+            if (r.species < 36 && r.variant < 64 && !ui_icon(0x10000u + (uint32_t)r.species * 64u + r.variant, r.id, RES_RX + 14, y + 3, 36))
+                ui_iconDraw(UI_ICON_RESIDENTS,RES_RX+14,y+3,36,0xFFFFFFFFu);
             char nm[40];
             ui_textFit(nm, sizeof(nm), r.name ? r.name : r.id, UI_NORMAL, 200);
             ui_shadowText(tx + 44, y + 8, nm, C_TEXT, UI_NORMAL);
-            ui_text(500, y + 8, SPECIES_NAME[r.species], C_TEXT, UI_NORMAL);
-            ui_text(640, y + 8, PERSONALITY[r.personality], C_TEXT, UI_NORMAL);
+            ui_text(385, y + 8, SPECIES_NAME[r.species], C_TEXT, UI_NORMAL);
+            ui_text(595, y + 8, PERSONALITY[r.personality], C_TEXT, UI_NORMAL);
             ui_text(UI_W - 60 - ui_textW(residentStatus(r), UI_NORMAL), y + 8, residentStatus(r), r.moving ? C_WARN : C_DIM, UI_NORMAL);
         }
         ui_endFrame();
@@ -27788,7 +29471,7 @@ static int pickReplacement(const Resident *res, int slot, int species)
         ui_noteLine(RES_RY + VPICK_ROWS * RES_RP + 10, foot, C_DIM);
         scrollBar(RES_RX + RES_RW + 12, RES_RY, VPICK_ROWS * RES_RP - 4, top, VPICK_ROWS, nf); ui_endFrame();
         if (!appletMainLoop()) return -1;
-        uint32_t k = uiKeys(); touchScroll(sel, top, nf, VPICK_ROWS, RES_RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, nf,VPICK_ROWS,RES_RP,RES_RX,RES_RY,RES_RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) return -1;
         if (nf > 0) {
             if (k & K_UP)    sel = (sel + nf - 1) % nf;
@@ -27799,6 +29482,7 @@ static int pickReplacement(const Resident *res, int slot, int species)
         if (k & K_X) { q[0] = 0; refilter = true; }
         if ((k & K_Y) || tapIn(RES_EDIT_X, RES_EDIT_Y, RES_EDIT_W, RES_EDIT_H)) {
             if (uiKeyboard("Search villagers", q, sizeof(q), true)) refilter = true;
+            continue;
         }
         bool choose = (k & K_A) != 0;
         for (int r = 0; r < VPICK_ROWS && top + r < nf; r++)
@@ -28018,6 +29702,7 @@ static const char *actionBlurb(int id)
         case AC_MAPEDITOR: return "Items, buildings, terrain and acres on your island";
         case AC_RESIDENTS: return "See your 10 residents, edit a catchphrase";
         case AC_REPLACE:   return "Add a villager to an empty plot or replace a resident";
+        case AC_GUIDE:     return "Controls, safe editing and what changed in this version";
         case AC_ABOUT:     return "The app, your save and what has been checked";
         case AC_UPDATES:  return "Manually check for an official NookStop release";
         case AC_TURNIPS: return "Sunday buy price, weekly sell prices, spike graph and profit estimates";
@@ -28042,6 +29727,9 @@ static int actionIcon(int id, int sec)
     switch (id) {
         case AC_RESIDENTS: return UI_ICON_RESIDENTS;
         case AC_REPLACE:   return UI_ICON_MOVING;
+        case AC_GUIDE:     return UI_ICON_GUIDE;
+        case AC_POCKETS:   return UI_ICON_INVENTORY;
+        case AC_ISLAND:    return UI_ICON_ISLAND;
         case AC_ABOUT:     return UI_ICON_INFO;
         case AC_UPDATES:  return UI_ICON_UPDATE;
         case AC_MUSIC:     return UI_ICON_MUSIC;
@@ -28049,25 +29737,25 @@ static int actionIcon(int id, int sec)
         case AC_ANIM:      return UI_ICON_ANIMATION;
         case AC_CLOCK:     return UI_ICON_CLOCK;
         case AC_CONTRAST:  return UI_ICON_CONTRAST;
-        case AC_THEME:     return UI_ICON_LEAF;
+        case AC_THEME:     return UI_ICON_THEME;
         case AC_SOUNDS:    return UI_ICON_SOUND;
-        case AC_RESTORE:   return UI_ICON_BACKUPS;
+        case AC_RESTORE:   return UI_ICON_RESTORE;
         case AC_DELBK:     return UI_ICON_TRASH;
-        case AC_TEMPLATE:  return UI_ICON_BACKUPS;
+        case AC_TEMPLATE:  return UI_ICON_TEMPLATE;
         case AC_RESTORE_DUMP: return UI_ICON_ISLAND;
         case AC_MUSEUM:    return UI_ICON_BUG;
         case AC_PLAYER:    return UI_ICON_PASSPORT;
         case AC_ACHIEVE:   return UI_ICON_ACHIEVEMENTS;
         case AC_REACTIONS: return UI_ICON_REACTIONS;
         case AC_VISITORS: return UI_ICON_VISITORS;
-        case AC_MAPEDITOR: return UI_ICON_FIELD_ITEMS;
+        case AC_MAPEDITOR: return UI_ICON_MAP;
         case AC_TURNIPS: return UI_ICON_TURNIP_CUSTOM;
         case AC_PLAYERHOUSES: return UI_ICON_HOUSES;
         case AC_BROWSER:   return UI_ICON_SEARCH;
         case AC_CAT_RECEIVE: return UI_ICON_WIFI;
         case AC_CAT_LISTS: return UI_ICON_LIST;
         case AC_STORAGE:   return UI_ICON_STORAGE;
-        default:           return sec;
+        default:           return TILE_ICON[sec];
     }
 }
 
@@ -28076,28 +29764,46 @@ static void runAction(int sec, int act);
 // Settings > Theme. Moving the cursor previews a theme on the spot (palette, island and animation), A keeps it, B puts the old one back.
 static void runThemePicker(void)
 {
-    const int n = THEME_COUNT + 1;                 // every theme, then "Seasonal (auto)"
+    const auto previous = currentSettings();
+    // the rows, top to bottom; the last row is "Seasonal (auto)"
+    static const int ORDER[] = { THEME_SUNNY, THEME_WINTER, THEME_SPRING, THEME_SUMMER, THEME_AUTUMN, THEME_HALLOWEEN, THEME_NEWYEAR, THEME_AUTO };
+    const int n = (int)(sizeof(ORDER) / sizeof(ORDER[0]));
     const int original = ui_themeSetting();
-    int sel = original;
-    const int RX = 250, RW = 780, RY = 188, RH = 58, RP = 64;
+    int sel = 0;
+    for (int i = 0; i < n; i++) if (ORDER[i] == original) sel = i;
+    const int RX = 205, RW = 870, RY = 188, RH = 54, RP = 60;
+    bool fullScene = false;
     for (;;) {
+        if (fullScene) {
+            scene_draw(ui_frameCount());
+            ui_endFrame();
+            if (!appletMainLoop()) return;
+            if (uiKeys() || tapIn(0, 0, UI_W, UI_H)) fullScene = false;
+            continue;
+        }
         ui_setCrumb("Settings > Theme");
-        ui_beginFrame("Settings > Theme", "Up/Down: preview   A: use this theme   B: cancel");
+        ui_beginFrame("Settings > Theme", "Up/Down: browse   X: full view   A: apply   B: cancel");
         drawBackButton("Back");
-        ui_banner(UI_ICON_LEAF, "Theme", "Browse to preview - the whole app changes with it");
+        ui_banner(UI_ICON_THEME, "Theme", "Browse to preview - the whole app changes with it");
+        ui_button(1090,90,170,48,"Preview (X)",C_PANEL2,C_TEXT,UI_SMALL);
         for (int i = 0; i < n; i++) {
-            const bool isAuto = i == THEME_AUTO;
-            const int shown = isAuto ? ui_themeForToday() : i;
+            const int id = ORDER[i];
+            const bool isAuto = id == THEME_AUTO;
+            const int shown = isAuto ? ui_themeForToday() : id;
             char title[64], blurb[96];
             if (isAuto) {
                 snprintf(title, sizeof(title), "Seasonal (auto)");
                 snprintf(blurb, sizeof(blurb), "Follows the calendar: today that is %s", ui_themeName(shown));
             } else {
-                snprintf(title, sizeof(title), "%s", ui_themeName(i));
-                snprintf(blurb, sizeof(blurb), "%s", ui_themeBlurb(i));
+                snprintf(title, sizeof(title), "%s", ui_themeName(id));
+                snprintf(blurb, sizeof(blurb), "%s", ui_themeBlurb(id));
             }
             const int y = RY + i * RP;
-            ui_listRow(RX, y, RW, RH, UI_ICON_LEAF, title, blurb, i == original ? "In use" : "", C_ACCENT, i == sel, false);
+            char summary[128];ui_textFit(summary,sizeof(summary),blurb,UI_SMALL,RW-340);
+            ui_listRow(RX,y,RW,RH,UI_ICON_THEME,"",nullptr,id==original?"In use":"",C_ACCENT,i==sel,false);
+            char nameFit[96]; ui_textFit(nameFit,sizeof(nameFit),title,UI_NORMAL,RW-340);
+            ui_text(RX+78,y+3,nameFit,C_TEXT,UI_NORMAL);
+            ui_text(RX+78,y+30,summary,C_DIM,UI_SMALL);
             uint32_t sw[3];
             ui_themeSwatch(shown, &sw[0], &sw[1], &sw[2]);
             for (int k = 0; k < 3; k++) {                       // three little dots that sum a theme up
@@ -28108,15 +29814,16 @@ static void runThemePicker(void)
         ui_endFrame();
         if (!appletMainLoop()) return;
         const uint32_t k = uiKeys();
-        if ((k & (K_B | K_PLUS)) || backTapped()) { if (sel != original) ui_setThemeSetting(original); return; }
+        if ((k & (K_B | K_PLUS)) || backTapped()) { if (ORDER[sel] != original) ui_setThemeSetting(original); return; }
+        if ((k & K_X) || tapIn(1090,90,170,48)) { fullScene = true; continue; }
         int prev = sel;
         if ((k & K_UP) && sel > 0) sel--;
         if ((k & K_DOWN) && sel < n - 1) sel++;
         bool use = (k & K_A) != 0;
         for (int i = 0; i < n; i++)
             if (tapIn(RX, RY + i * RP, RW, RH)) { if (i == sel) use = true; else sel = i; }
-        if (sel != prev) ui_setThemeSetting(sel);
-        if (use) { ui_setThemeSetting(sel); ui_settingsSave(); return; }
+        if (sel != prev) ui_setThemeSetting(ORDER[sel]);
+        if (use) { ui_setThemeSetting(ORDER[sel]); commitSettings(previous); return; }
     }
 }
 
@@ -28141,12 +29848,13 @@ static void runSection(int sec)
 {
     const Section &S = SECTIONS[sec];
     if (S.n <= 1) { if (S.n == 1) runAction(sec, 0); return; }
-    const int RX = 250, RW = 780, RY = 206, RH = S.n > 4 ? 60 : 86, RP = S.n > 4 ? 68 : 100;
+    const int RX = 205, RW = 870, RY = 206, RH = S.n > 4 ? 60 : 86, RP = S.n > 4 ? 68 : 100;
     const int VIS = S.n > 4 ? 6 : S.n;
     int sel = 0, top = 0;
     for (;;) {
         ui_setCrumb(S.name);
-        ui_beginFrame(S.name, S.n > VIS ? "Swipe or Up/Down: scroll   A: open   B: back" : "Up/Down: pick   A: open   B: back");
+        ui_beginFrame(S.name, isSwitchAction(S.a[sel].id) ? "Up/Down: choose   L/R: page   A: toggle   B: back" :
+                      S.n > VIS ? "Swipe or Up/Down: scroll   L/R: page   A: open   B: back" : "Up/Down: pick   A: open   B: back");
         drawBackButton("Back");
         ui_banner(TILE_ICON[sec], S.name, S.sub);
         for (int row = 0; row < VIS && top + row < S.n; row++) {
@@ -28166,12 +29874,22 @@ static void runSection(int sec)
             }
             ui_listRow(RX, RY + row * RP, RW, RH, actionIcon(S.a[i].id, sec), S.a[i].label, actionBlurb(S.a[i].id), val, vc, i == sel, chev);
         }
-        scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, S.n); if (top + VIS < S.n) ui_text(RX, RY + VIS * RP - 2, "Swipe up for more options", C_ACCENT, UI_SMALL); ui_endFrame();
+        scrollBar(RX + RW + 12, RY, VIS * RP - (RP - RH), top, VIS, S.n, false); 
+        if(S.n>VIS) {
+            char range[90];
+            snprintf(range,sizeof(range),"%d / %d     %s",sel+1,S.n,top+VIS<S.n?"Swipe up or press R for more":"Swipe down or press L to go back");
+            int tw=ui_textW(range,UI_SMALL);
+            ui_roundRect(640-tw/2-16,620,tw+32,34,17,uiSurface());
+            ui_text(640-tw/2,637-ui_lineH(UI_SMALL)/2,range,C_TEXT,UI_SMALL);
+        }
+        ui_endFrame();
         if (!appletMainLoop()) return;
-        uint32_t k = uiKeys(); touchScroll(sel, top, S.n, VIS, RP);
+        uint32_t k = uiKeys(); touchScroll(sel, top, S.n, VIS, RP,RX,RY,RW);
         if ((k & (K_B | K_PLUS)) || backTapped()) return;
         if ((k & K_UP) && sel > 0) sel--;
         if ((k & K_DOWN) && sel < S.n - 1) sel++;
+        if (S.n>VIS && (k & K_L)) sel = sel>=VIS ? sel-VIS : 0;
+        if (S.n>VIS && (k & K_R)) sel = sel+VIS<S.n ? sel+VIS : S.n-1;
         bool open = (k & K_A) != 0;
         for (int row = 0; row < VIS && top + row < S.n; row++)
             if (tapIn(RX, RY + row * RP, RW, RH)) { if (top + row == sel) open = true; else sel = top + row; }
@@ -28185,19 +29903,19 @@ static void runAction(int sec, int act)
 {
     const Action &a = SECTIONS[sec].a[act];
     if (!a.on) { uiMessage(a.label, actionBlurb(a.id)); return; }
-    if (a.id == AC_ANIM) { ui_setAnim(!ui_animOn()); ui_settingsSave(); return; }     // switch in place, stay on the home screen
-    if (a.id == AC_MUSIC) { ui_setMusic(!ui_musicOn()); ui_settingsSave(); return; }
-    if (a.id == AC_CLOCK) { ui_setClock(!ui_clockOn()); ui_settingsSave(); return; }
-    if (a.id == AC_CONTRAST) { ui_setContrast(!ui_contrastOn()); ui_settingsSave(); return; }
-    if (a.id == AC_SOUNDS) { ui_setSounds(!ui_soundsOn()); ui_settingsSave(); return; }
+    const auto previous = currentSettings();
+    if (a.id == AC_ANIM) { ui_setAnim(!ui_animOn()); commitSettings(previous); return; }     // switch in place, stay on the home screen
+    if (a.id == AC_MUSIC) { ui_setMusic(!ui_musicOn()); commitSettings(previous); return; }
+    if (a.id == AC_CLOCK) { ui_setClock(!ui_clockOn()); commitSettings(previous); return; }
+    if (a.id == AC_CONTRAST) { ui_setContrast(!ui_contrastOn()); commitSettings(previous); return; }
+    if (a.id == AC_SOUNDS) { ui_setSounds(!ui_soundsOn()); commitSettings(previous); return; }
     if (a.id == AC_THEME) { runThemePicker(); ui_setCrumb(SECTIONS[sec].name); return; }
     if (a.id == AC_AUTOBK) {
-        if (!ui_autoBackup()) { ui_setAutoBackup(true); ui_settingsSave(); return; }
-        // Turning backups off is the only switch that lowers a safety net, so it asks first (the safe answer is the first button).
-        if (uiConfirmEx("Turn off automatic backups?",
-                        "NookStop will stop copying your save to the SD card before each change.\n\nYour save is still checked after every write, and put back automatically if something looks wrong. But if you change your mind later, there will be no saved copy to restore.\n\nThis includes island restores. Restoring a backup still makes a safety copy.",
-                        "Keep them on", "Turn off")) return;
-        ui_setAutoBackup(false); ui_settingsSave(); return;
+        if (!ui_autoBackup()) { ui_setAutoBackup(true); commitSettings(previous); return; }
+        if (!uiConfirmEx("Turn off automatic backups?",
+            "Ordinary edits will have no SD backup. NookStop still checks writes and attempts rollback on failure.\n\nRestoring a backup or a dumped island always makes a safety copy.",
+            "Turn off", "Keep on", true)) return;
+        ui_setAutoBackup(false); commitSettings(previous); return;
     }
     char crumb[96];
     snprintf(crumb, sizeof(crumb), "%s > %s", SECTIONS[sec].name, a.label);
@@ -28217,6 +29935,7 @@ static void runAction(int sec, int act)
         case AC_ISLAND:  runIslandData(); break;
         case AC_TURNIPS: runTurnipPrices(); break;
         case AC_REPLACE: runReplaceVillager(); break;
+        case AC_GUIDE:   quickGuide(); break;
         case AC_ABOUT:   runAbout(); break;
         case AC_UPDATES: runGithubUpdateCheck(); break;
         case AC_RESIDENTS: runResidents(); break;
@@ -28250,6 +29969,7 @@ static int runGui(void)
     while (appletMainLoop()) {
         uint32_t k = uiKeys();
         bool wantExit = (k & K_PLUS) != 0;
+        if ((k & K_B) && g_homeExitFocus) g_homeExitFocus = false;
         if (backTapped()) { if (right) right = false; else wantExit = true; }
 
         // touch: tap a section to select it (tap again to open it), tap an action to select
@@ -28258,10 +29978,12 @@ static int runGui(void)
             for (int i = 0; i < 10; i++) {
                 int tx, ty;
                 homeTileXY(i, &tx, &ty);
-                if (tapIn(tx, ty, HOME_TILE_W, HOME_TILE_H)) {
+                const int lift = (i == sec && !g_homeExitFocus) ? 3 : 0;
+                if (tapIn(tx + 26, ty + 6 - lift, HOME_TILE_W - 52, HOME_TILE_H - 14)) {
                     g_homeExitFocus = false;
                     if (i == sec && !right && SECTIONS[sec].n > 0) { runSection(sec); ui_setCrumb("Home"); loadDashboard(); g_homeFade = 0; }
                     else { sec = i; right = false; act = 0; }
+                    k=0; g_tapNow=false; break;
                 }
             }
             if (tapIn(HOME_STAT_X + 4 * HOME_STAT_PITCH, HOME_STAT_Y, HOME_STAT_W, HOME_STAT_H)) fetchLoan();
@@ -28270,6 +29992,7 @@ static int runGui(void)
         if (g_homeExitFocus && (k & K_A)) wantExit = true;     // A on the highlighted Exit button
         if (wantExit) {
             if (uiConfirm("Exit NookStop?", "Leaving does not change your save.")) break;
+            drawHome(sec,act,right); continue;
         }
         if (g_homeExitFocus) {
             if (k & K_DOWN) g_homeExitFocus = false;                 // back to the top row
@@ -28312,7 +30035,7 @@ static int runValueEditor(void)
     AutoFree<uint8_t> freeDec(dec);
     if (!dec) return finish("Out of memory.");
     memcpy(dec, rawOrig, pSz);
-    CryptACNH(header, dec, pSz);
+    if (pSz != LD_PERS_FILE || !CryptACNH(header, dec, pSz)) return finish("Unsupported player save. Check the game version in Settings > About. Nothing was changed.");
 
     printf("Checking your save (a few seconds)...\n");
     consoleUpdate(NULL);
@@ -28391,10 +30114,9 @@ static int runValueEditor(void)
     if (backupsOn()) {
         printf("Backing up the original files...\n");
         consoleUpdate(NULL);
-        mkdir(SD_BACKUP_DIR, 0777);
+
         char p1[128], p2[128];
-        snprintf(dir, sizeof(dir), SD_BACKUP_DIR "/before_write_%lu", (unsigned long)time(NULL));
-        mkdir(dir, 0777);
+        if (!reserveBackupDir(dir, sizeof(dir), "write", time(NULL))) return finish("Could not reserve a fresh backup folder. Check the SD card. Nothing was changed.");
         snprintf(p1, sizeof(p1), "%s/personal.dat", dir);
         snprintf(p2, sizeof(p2), "%s/personalHeader.dat", dir);
         if (!writeVerifiedPair(p1, rawOrig, pSz, p2, header, hSz))
@@ -28416,8 +30138,8 @@ static int runValueEditor(void)
     if (wrote) {
         size_t vSz = 0;
         uint8_t *back = readFile(PERSONAL, &vSz);
-        if (back && vSz == pSz) {
-            CryptACNH(header, back, vSz);
+        if (back && vSz == pSz && CryptACNH(header, back, vSz)) {
+
             good = checkFile(back, vSz, reg, n, tgt) &&
                    unexpectedDiffs(dec, back, pSz, reg, n, cur, tgt) == 0;
         }
